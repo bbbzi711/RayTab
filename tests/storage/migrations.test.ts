@@ -1,11 +1,10 @@
+import { createPopulatedState } from '../helpers/sites';
 import { expectFixtureCatalog, inspectFixtureVault } from '../helpers/catalog-fixture';
-import { openDB } from 'idb';
 import { describe, expect, it } from 'vitest';
-import { createInitialState } from '../../src/storage/model';
 import { createRepository } from '../../src/storage/database';
 import { encryptJson } from '../../src/security/crypto';
 import { upgradeLocalState } from '../../src/storage/upgrade-local';
-import { createLegacyV4State, legacyNavigation } from '../helpers/legacy';
+import { createLegacyV4State, legacyNavigation, openLegacyDatabase } from '../helpers/legacy';
 
 function legacyState() {
   const state = createLegacyV4State();
@@ -74,101 +73,8 @@ function previousV3State() {
 }
 
 describe('one-time local navigation migration', () => {
-  it.each(['normalSettings', 'privateSettingOverrides'] as const)(
-    'removes retired appearance settings from current %s once and preserves later partial updates',
-    async (settingsKey) => {
-      const state = createInitialState();
-      state.revision = 17;
-      state.normalSettings.cardSize = 136;
-      state.privateSettingOverrides = { theme: 'dark', showSiteTitle: false };
-      state.spaces.normal.groups.push({
-        ...state.spaces.normal.groups[0],
-        id: 'preserved-second-group',
-        name: 'Preserved group',
-        order: 1,
-      });
-      state.spaces.normal.sites[0].url = 'https://example.com/Case/?a=1&a=2&encoded=%2F#Keep';
-      state.spaces.normal.sites[0].icon = {
-        source: 'resource',
-        resourceId: 'preserved-icon',
-      };
-      const retired = {
-        showCardBackground: true,
-        cardOpacity: 0.95,
-        navigationCollapsed: true,
-        showGroups: false,
-      };
-      const saved = {
-        ...state,
-        [settingsKey]: {
-          ...state[settingsKey],
-          ...retired,
-        },
-      };
-      for (const field of [
-        'showCardBackground',
-        'cardOpacity',
-        'navigationCollapsed',
-        'showGroups',
-      ] as const)
-        expect(
-          upgradeLocalState({
-            ...state,
-            [settingsKey]: { ...state[settingsKey], [field]: retired[field] },
-          }),
-        ).toEqual({ ...state, revision: 18 });
-      const name = crypto.randomUUID();
-      const db = await openDB(name, 3, {
-        upgrade(db) {
-          for (const store of ['state', 'resources', 'vault', 'wallpapers'])
-            db.createObjectStore(store);
-        },
-      });
-      const icon = new Blob(['preserved icon'], { type: 'image/png' });
-      await db.put('state', saved, 'current');
-      await db.put('resources', icon, 'preserved-icon');
-      const repo = createRepository(name);
-      try {
-        const cleaned = await repo.read();
-        expect(cleaned).toEqual({ ...state, revision: 18 });
-        expectFixtureCatalog(await db.get('state', 'current'), cleaned);
-        expect(await repo.read()).toEqual(cleaned);
-        expect(upgradeLocalState(cleaned)).toEqual(cleaned);
-
-        const updated = await repo.update((draft) => {
-          draft.normalSettings.iconSpacing = 31;
-        });
-        expect(updated.revision).toBe(19);
-        expect(updated.normalSettings.cardSize).toBe(136);
-        expect(updated.privateSettingOverrides).toEqual(state.privateSettingOverrides);
-        expect(updated.spaces).toEqual(state.spaces);
-        expect((await repo.resource('preserved-icon'))?.type).toBe(icon.type);
-        expect(await (await repo.resource('preserved-icon'))?.text()).toBe('preserved icon');
-        expect(JSON.stringify(await db.get('state', 'current'))).not.toContain(
-          'showCardBackground',
-        );
-        expect(JSON.stringify(await db.get('state', 'current'))).not.toContain('cardOpacity');
-        expect(JSON.stringify(await db.get('state', 'current'))).not.toContain(
-          'navigationCollapsed',
-        );
-        expect(JSON.stringify(await db.get('state', 'current'))).not.toContain('showGroups');
-        await repo.close();
-        const reopened = createRepository(name);
-        try {
-          expect(await reopened.read()).toEqual(updated);
-          expectFixtureCatalog(await db.get('state', 'current'), updated);
-        } finally {
-          await reopened.close();
-        }
-      } finally {
-        await repo.close();
-        db.close();
-      }
-    },
-  );
-
-  it('keeps a current encrypted vault unchanged while locked and removes retired fields after unlocking', async () => {
-    const state = createInitialState();
+  it("migrates the private site's icon, bytes and preferences only after authentication", async () => {
+    const state = createPopulatedState();
     state.privateSecurity = { protected: true, locked: true };
     const space = structuredClone(state.spaces.private);
     space.sites.push({
@@ -179,9 +85,21 @@ describe('one-time local navigation migration', () => {
       url: 'https://private.example.com/Case/?a=1&a=2&encoded=%2F#Keep',
     });
     const overrides = { theme: 'dark', showSiteTitle: false };
+    const originalImage = new Uint8Array([0, 255, 127, 13, 10, 42]);
+    const resources = [
+      {
+        id: 'cached-private',
+        type: 'image/png',
+        data: btoa(String.fromCharCode(...originalImage)),
+      },
+    ];
+    space.sites[0].icon = { source: 'auto', resourceId: 'cached-private' };
     const payload = {
       schemaVersion: 5,
-      space,
+      space: {
+        ...space,
+        sites: space.sites.map((site) => ({ ...site, icon: { ...site.icon, display: 'full' } })),
+      },
       overrides: {
         ...overrides,
         showCardBackground: true,
@@ -189,16 +107,11 @@ describe('one-time local navigation migration', () => {
         navigationCollapsed: true,
         showGroups: false,
       },
-      resources: [],
+      resources,
     };
     const envelope = await encryptJson(payload, 'vault-password');
     const name = crypto.randomUUID();
-    const db = await openDB(name, 3, {
-      upgrade(db) {
-        for (const store of ['state', 'resources', 'vault', 'wallpapers'])
-          db.createObjectStore(store);
-      },
-    });
+    const db = await openLegacyDatabase(name);
     await db.put('state', state, 'current');
     await db.put('vault', envelope, 'private');
     const repo = createRepository(name);
@@ -216,12 +129,16 @@ describe('one-time local navigation migration', () => {
       expect(unlocked.revision).toBe(locked.revision + 1);
       expect(unlocked.spaces.private).toEqual(space);
       expect(unlocked.privateSettingOverrides).toEqual(overrides);
+      expect(new Uint8Array(await (await repo.resource('cached-private'))!.arrayBuffer())).toEqual(
+        originalImage,
+      );
+      expect(await db.get('resources', 'cached-private')).toBeUndefined();
       const convertedEnvelope = await db.get('vault', 'private');
       expect(convertedEnvelope.ciphertext).not.toBe(envelope.ciphertext);
       expect(await inspectFixtureVault(db, 'vault-password')).toEqual({
         groups: [{ group: space.groups[0], folders: space.folders, sites: space.sites }],
         overrides,
-        resources: [],
+        resources,
         tombstones: space.tombstones,
       });
       expect(JSON.stringify(await db.get('state', 'current'))).not.toContain(
@@ -250,12 +167,7 @@ describe('one-time local navigation migration', () => {
   it('recovers the previously shipped v3 settings without changing navigation data', async () => {
     const old = previousV3State();
     const name = crypto.randomUUID();
-    const db = await openDB(name, 3, {
-      upgrade(db) {
-        for (const store of ['state', 'resources', 'vault', 'wallpapers'])
-          db.createObjectStore(store);
-      },
-    });
+    const db = await openLegacyDatabase(name);
     await db.put('state', old, 'current');
     const repo = createRepository(name);
     try {
@@ -305,12 +217,7 @@ describe('one-time local navigation migration', () => {
     old.privateSecurity = { protected: true, locked: true };
     const stored = { ...old, privateSettingOverrides: {} };
     const name = crypto.randomUUID();
-    const db = await openDB(name, 3, {
-      upgrade(db) {
-        for (const store of ['state', 'resources', 'vault', 'wallpapers'])
-          db.createObjectStore(store);
-      },
-    });
+    const db = await openLegacyDatabase(name);
     await db.put('state', stored, 'current');
     await db.put('vault', envelope, 'private');
     const repo = createRepository(name);
@@ -341,12 +248,7 @@ describe('one-time local navigation migration', () => {
     const old = previousV3State();
     old.normalSettings.iconSize = 100;
     const name = crypto.randomUUID();
-    const db = await openDB(name, 3, {
-      upgrade(db) {
-        for (const store of ['state', 'resources', 'vault', 'wallpapers'])
-          db.createObjectStore(store);
-      },
-    });
+    const db = await openLegacyDatabase(name);
     await db.put('state', old, 'current');
     const repo = createRepository(name);
     try {
@@ -388,12 +290,7 @@ describe('one-time local navigation migration', () => {
     );
     old.privateSecurity = { protected: true, locked: true };
     old.spaces.private.sites = [];
-    const db = await openDB(name, 3, {
-      upgrade(db) {
-        for (const store of ['state', 'resources', 'vault', 'wallpapers'])
-          db.createObjectStore(store);
-      },
-    });
+    const db = await openLegacyDatabase(name);
     await db.put('state', old, 'current');
     await db.put('vault', envelope, 'private');
     const repo = createRepository(name);

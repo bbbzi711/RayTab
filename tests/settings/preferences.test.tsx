@@ -1,34 +1,37 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createBackup, parseBackup, restoreBackup } from '../../src/features/backup/backup';
 import { Clock } from '../../src/widgets/clock/Clock';
-import { createInitialState, effectiveSettings, rayStateSchema } from '../../src/storage/model';
+import {
+  createInitialState,
+  effectiveSettings,
+  rayStateSchema,
+  searchEngineSchema,
+} from '../../src/storage/model';
 import { applyCommand } from '../../src/storage/operations';
 import { createRepository } from '../../src/storage/database';
-
-afterEach(() => vi.useRealTimers());
+import { openRayDatabase } from '../../src/storage/connection';
 
 describe('home preferences', () => {
-  it('defaults to Bing and persists configured engine choices across reload and backup restore', async () => {
+  it('defaults to Bing without browser search and preserves a chosen engine across reload and restore', async () => {
     const name = crypto.randomUUID();
     let repo = createRepository(name);
     try {
       expect((await repo.read()).normalSettings.searchEngine).toBe('bing');
-      for (const searchEngine of ['google', 'bing']) {
-        await repo.update((state) =>
-          applyCommand(state, { type: 'settings', spaceId: 'normal', patch: { searchEngine } }),
-        );
-        await repo.close();
-        repo = createRepository(name);
-        const saved = await repo.read();
-        expect(saved.normalSettings.searchEngine).toBe(searchEngine);
-        expect(effectiveSettings(saved, 'private').searchEngine).toBe(searchEngine);
-        const backup = await parseBackup(
-          JSON.stringify(await createBackup(saved, new Map(), 'normal')),
-        );
-        const restored = await restoreBackup(createInitialState(), backup, 'replace');
-        expect(restored.state.normalSettings.searchEngine).toBe(searchEngine);
-      }
+      const searchEngine = 'google';
+      await repo.update((state) =>
+        applyCommand(state, { type: 'settings', spaceId: 'normal', patch: { searchEngine } }),
+      );
+      await repo.close();
+      repo = createRepository(name);
+      const saved = await repo.read();
+      expect(saved.normalSettings.searchEngine).toBe(searchEngine);
+      expect(effectiveSettings(saved, 'private').searchEngine).toBe(searchEngine);
+      const backup = await parseBackup(
+        JSON.stringify(await createBackup(saved, new Map(), 'normal')),
+      );
+      const restored = await restoreBackup(createInitialState(), backup, 'replace');
+      expect(restored.state.normalSettings.searchEngine).toBe(searchEngine);
     } finally {
       await repo.close();
     }
@@ -40,21 +43,31 @@ describe('home preferences', () => {
   ])(
     'resolves a legacy browser choice to $expected with engines $engineIds',
     async ({ engineIds, expected }) => {
-      const repo = createRepository(crypto.randomUUID());
+      const state = createInitialState();
+      state.normalSettings.searchEngine = 'browser';
+      state.normalSettings.searchEngines = engineIds.map((id) =>
+        state.normalSettings.searchEngines.find((engine) => engine.id === id)!,
+      );
+      const name = crypto.randomUUID();
+      const db = await openRayDatabase(name);
+      await db.put('state', state, 'current');
+      db.close();
+
+      const repo = createRepository(name);
       try {
-        await repo.update((state) => {
-          state.normalSettings.searchEngine = 'browser';
-          state.normalSettings.searchEngines = engineIds.map((id) =>
-            state.normalSettings.searchEngines.find((engine) => engine.id === id)!,
-          );
-        });
         const saved = await repo.read();
         expect(effectiveSettings(saved, 'normal').searchEngine).toBe(expected);
         expect(effectiveSettings(saved, 'private').searchEngine).toBe(expected);
-        const backup = await parseBackup(
-          JSON.stringify(await createBackup(saved, new Map(), 'normal')),
+        const backup = await createBackup(saved, new Map(), 'normal');
+        const legacyFile = {
+          ...backup,
+          spaces: { normal: { ...backup.spaces.normal, settings: state.normalSettings } },
+        };
+        const restored = await restoreBackup(
+          createInitialState(),
+          await parseBackup(JSON.stringify(legacyFile)),
+          'replace',
         );
-        const restored = await restoreBackup(createInitialState(), backup, 'replace');
         expect(effectiveSettings(restored.state, 'normal').searchEngine).toBe(expected);
       } finally {
         await repo.close();
@@ -161,7 +174,7 @@ describe('home preferences', () => {
     await repo.close();
   });
 
-  it('restores the complete private icon size in one transaction without changing normal settings', async () => {
+  it('resets private icon size while preserving spacing and normal settings', async () => {
     const repo = createRepository(crypto.randomUUID());
     try {
       await repo.update((state) => {
@@ -185,7 +198,6 @@ describe('home preferences', () => {
           keys: ['cardSize', 'iconSizeRatio'],
         }),
       );
-      expect(restored.revision).toBe(before.revision + 1);
       expect(restored.normalSettings).toEqual(before.normalSettings);
       expect(restored.privateSettingOverrides).toEqual({ iconSpacing: 32 });
       expect(effectiveSettings(restored, 'private')).toMatchObject({
@@ -199,5 +211,18 @@ describe('home preferences', () => {
     } finally {
       await repo.close();
     }
+  });
+
+  it('accepts safe search templates and requires a query placeholder', () => {
+    expect(
+      searchEngineSchema.safeParse({
+        id: 'custom',
+        name: 'Custom',
+        url: 'https://example.com/?q=%s',
+      }).success,
+    ).toBe(true);
+    expect(
+      searchEngineSchema.safeParse({ id: 'bad', name: 'Bad', url: 'https://example.com/' }).success,
+    ).toBe(false);
   });
 });

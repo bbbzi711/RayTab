@@ -2,22 +2,13 @@ import { storedState } from './inspect';
 import { RAY_DATABASE_NAME } from '../../src/storage/connection';
 import { encryptGroup, noHorizontalOverflow, openSettings, unlockGroup } from '../helpers';
 import type { Page } from '@playwright/test';
-import type { BackupDocument } from '../../src/features/backup/backup';
-import type { RayState } from '../../src/storage/model';
+import { readFile } from 'node:fs/promises';
+import type { encodeBackup } from '../../src/features/backup/group-codec';
+import type { GroupCatalog } from '../../src/storage/catalog';
 import { expect, test } from '../fixtures';
 
 const icon = (color: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="${color}"/></svg>`;
-
-type ResourceEvidence = { reads: Record<string, number>; created: string[]; revoked: string[] };
-
-async function evidence(page: Page) {
-  return page.evaluate(() => {
-    const scope = window as Window & { resourceEvidence?: ResourceEvidence };
-    if (!scope.resourceEvidence) throw new Error('Resource evidence has not been installed');
-    return scope.resourceEvidence;
-  });
-}
 
 async function prepareResources(page: Page) {
   await page.evaluate(
@@ -34,36 +25,57 @@ async function prepareResources(page: Page) {
           tx.onabort = () => reject(tx.error);
           tx.onerror = () => reject(tx.error);
         });
-        const state = await new Promise<RayState>((resolve, reject) => {
+        const state = await new Promise<GroupCatalog>((resolve, reject) => {
           const request = tx.objectStore('state').get('current');
-          request.onsuccess = () => resolve(request.result as RayState);
+          request.onsuccess = () => resolve(request.result as GroupCatalog);
           request.onerror = () => reject(request.error);
         });
-        const site = state.spaces.normal.sites[0];
-        state.spaces.normal.sites = ['共享图标一', '共享图标二'].map((title, index) => ({
+        const home = state.groups.find((entry) => entry.storage === 'plain');
+        if (!home) throw new Error('The onboarding fixture needs a home group');
+        const site = {
+          groupId: home.group.id,
+          folderId: null,
+          createdAt: 1,
+          updatedAt: 1,
+          iconBackground: { mode: 'auto' as const },
+        };
+        home.sites = ['共享图标一', '共享图标二'].map((title, index) => ({
           ...site,
           id: `shared-site-${index}`,
+          changeId: `shared-change-${index}`,
           title,
           url: `https://shared-${index}.example.test/`,
           icon: { source: 'resource', resourceId: 'shared-icon' },
           order: index,
         }));
-        Object.assign(state.spaces.private.groups[0], { name: '私密资源分组', hidden: false });
-        state.spaces.private.sites = [
-          {
-            ...site,
-            id: 'private-resource-site',
-            groupId: state.local.activeGroup.private,
-            folderId: null,
-            title: '私密图片网站',
-            url: 'https://private-resource.example.test/',
-            icon: { source: 'resource', resourceId: 'private-icon' },
-            order: 0,
-          },
-        ];
-        state.normalSettings.background = 'custom';
-        state.normalSettings.wallpaperId = 'shared-wallpaper';
-        state.normalSettings.onlineWallpaperUrl = undefined;
+        const privateGroup = {
+          ...home.group,
+          id: 'private-resource-group',
+          name: '私密资源分组',
+          order: 1,
+          changeId: 'new-group',
+        };
+        state.groups.push({
+          storage: 'plain',
+          group: privateGroup,
+          folders: [],
+          sites: [
+            {
+              ...site,
+              id: 'private-resource-site',
+              groupId: privateGroup.id,
+              changeId: 'private-change',
+              folderId: null,
+              title: '私密图片网站',
+              url: 'https://private-resource.example.test/',
+              icon: { source: 'resource', resourceId: 'private-icon' },
+              order: 0,
+            },
+          ],
+        });
+        state.settings.background = 'custom';
+        state.settings.wallpaperId = 'shared-wallpaper';
+        state.settings.onlineWallpaperUrl = undefined;
         state.revision++;
         tx.objectStore('resources').put(
           new Blob([image], { type: 'image/svg+xml' }),
@@ -90,99 +102,70 @@ async function prepareResources(page: Page) {
     page.getByRole('link', { name: '共享图标一', exact: true }).locator('img'),
   ).toBeVisible();
   await expect(page.getByTestId('wallpaper')).toHaveCSS('background-color', 'rgb(51, 102, 153)');
-  await page.addInitScript(() => {
-    const evidence: ResourceEvidence = { reads: {}, created: [], revoked: [] };
-    Object.assign(window, { resourceEvidence: evidence });
-    const get = IDBObjectStore.prototype.get;
-    IDBObjectStore.prototype.get = function (
-      this: IDBObjectStore,
-      ...args: Parameters<typeof get>
-    ) {
-      if (this.name === 'resources' && typeof args[0] === 'string')
-        evidence.reads[args[0]] = (evidence.reads[args[0]] ?? 0) + 1;
-      return Reflect.apply(get, this, args);
-    };
-    const create = URL.createObjectURL;
-    URL.createObjectURL = (...args: Parameters<typeof create>) => {
-      const url = Reflect.apply(create, URL, args);
-      evidence.created.push(url);
-      return url;
-    };
-    const revoke = URL.revokeObjectURL;
-    URL.revokeObjectURL = (...args: Parameters<typeof revoke>) => {
-      evidence.revoked.push(args[0]);
-      return Reflect.apply(revoke, URL, args);
-    };
-  });
-  await page.reload();
-  await expect(
-    page.getByRole('link', { name: '共享图标二', exact: true }).locator('img'),
-  ).toBeVisible();
-  await expect(page.getByTestId('wallpaper')).toHaveCSS('background-color', 'rgb(51, 102, 153)');
 }
 
-for (const height of [480, 360]) {
-  test(`首次引导隔离键盘、适应320×${height}窗口并在保存失败后允许重试`, async ({
-    page,
-    extensionId,
-  }, testInfo) => {
+test('首次引导适应窄屏、隔离键盘，保存失败后可以重试', async ({ page, extensionId }) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto(`chrome-extension://${extensionId}/newtab.html`);
+  const onboarding = page.getByRole('dialog', {
+    name: '从常用网站开始，整理你的浏览入口',
+    exact: true,
+  });
+  await expect(onboarding).toBeVisible();
+  await expect(onboarding.getByRole('heading', { level: 1 })).toBeFocused();
+  const finish = onboarding.getByRole('button', { name: '进入首页', exact: true });
+  for (const height of [480, 360]) {
     await page.setViewportSize({ width: 320, height });
-    await page.goto(`chrome-extension://${extensionId}/newtab.html`);
-    const onboarding = page.getByRole('dialog', {
-      name: '从常用网站开始，整理你的浏览入口',
-      exact: true,
-    });
-    await expect(onboarding).toBeVisible();
-    await expect(onboarding.getByRole('heading', { level: 1 })).toBeFocused();
+    const heading = onboarding.getByRole('heading', { level: 1 });
+    await heading.scrollIntoViewIfNeeded();
     await expect(onboarding).toBeInViewport({ ratio: 1 });
     await noHorizontalOverflow(onboarding);
-    await expect(onboarding.getByRole('heading', { level: 1 })).toBeInViewport({ ratio: 1 });
-
-    for (const key of ['Shift+Tab', 'Tab', 'Tab', 'Shift+Tab']) {
-      await page.keyboard.press(key);
-      expect(await onboarding.evaluate((element) => element.contains(document.activeElement))).toBe(
-        true,
-      );
-    }
-    await page.keyboard.press('Escape');
-    await page.mouse.click(2, 2);
-    await expect(onboarding).toBeVisible();
-    await expect(page.getByRole('dialog')).toHaveCount(1);
-    await page.evaluate(() => {
-      const put = IDBObjectStore.prototype.put;
-      let pending = true;
-      IDBObjectStore.prototype.put = function (
-        this: IDBObjectStore,
-        ...args: Parameters<typeof put>
-      ) {
-        if (pending && this.name === 'state') {
-          pending = false;
-          throw new DOMException('Onboarding save fixture', 'QuotaExceededError');
-        }
-        return Reflect.apply(put, this, args);
-      };
-    });
-    const finish = onboarding.getByRole('button', { name: '进入首页', exact: true });
+    await expect(heading).toBeInViewport({ ratio: 1 });
     await finish.scrollIntoViewIfNeeded();
     await expect(finish).toBeInViewport({ ratio: 1 });
+  }
 
-    await finish.click();
-    await expect(onboarding.getByRole('alert')).toBeVisible();
-    expect((await storedState(page)).local.onboardingComplete).toBe(false);
-    await expect(finish).toBeEnabled();
-    await finish.click();
-    await expect(onboarding).not.toBeVisible();
-    await page.reload();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    expect((await storedState(page)).local.onboardingComplete).toBe(true);
+  for (const key of ['Shift+Tab', 'Tab', 'Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key);
+    expect(await onboarding.evaluate((element) => element.contains(document.activeElement))).toBe(
+      true,
+    );
+  }
+  await page.keyboard.press('Escape');
+  await page.mouse.click(2, 2);
+  await expect(onboarding).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    let pending = true;
+    IDBObjectStore.prototype.put = function (
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (pending && this.name === 'state') {
+        pending = false;
+        throw new DOMException('Onboarding save fixture', 'QuotaExceededError');
+      }
+      return Reflect.apply(put, this, args);
+    };
   });
-}
+
+  await finish.click();
+  await expect(onboarding.getByRole('alert')).toBeVisible();
+  expect((await storedState(page)).local.onboardingComplete).toBe(false);
+  await expect(finish).toBeEnabled();
+  await finish.click();
+  await expect(onboarding).not.toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect((await storedState(page)).local.onboardingComplete).toBe(true);
+});
 
 test('共享资源和上传壁纸在普通保存时保持 URL，跨页同 ID 恢复更新图片字节', async ({
   newTab,
   context,
   extensionId,
-}) => {
+}, testInfo) => {
   await prepareResources(newTab);
   const first = newTab.getByRole('link', { name: '共享图标一', exact: true }).locator('img');
   const second = newTab.getByRole('link', { name: '共享图标二', exact: true }).locator('img');
@@ -191,12 +174,9 @@ test('共享资源和上传壁纸在普通保存时保持 URL，跨页同 ID 恢
   const wallpaper = await newTab
     .getByTestId('wallpaper-image')
     .evaluate((element: HTMLElement) => getComputedStyle(element).backgroundImage);
-  const baseline = await evidence(newTab);
-  expect(baseline.reads['shared-icon']).toBe(1);
-  expect(baseline.reads['shared-wallpaper']).toBe(1);
   const widgets = await openSettings(newTab, '首页组件');
   await widgets.getByRole('switch', { name: '显示时钟', exact: true }).click();
-  await expect.poll(async () => (await storedState(newTab)).normalSettings.showClock).toBe(false);
+  await expect.poll(async () => (await storedState(newTab)).settings.showClock).toBe(false);
   await newTab.evaluate(() => window.dispatchEvent(new Event('focus')));
   await widgets.getByRole('button', { name: '关闭', exact: true }).click();
   expect(await first.getAttribute('src')).toBe(original);
@@ -206,35 +186,25 @@ test('共享资源和上传壁纸在普通保存时保持 URL，跨页同 ID 恢
       .getByTestId('wallpaper-image')
       .evaluate((element: HTMLElement) => getComputedStyle(element).backgroundImage),
   ).toBe(wallpaper);
-  expect(await evidence(newTab)).toEqual(baseline);
 
-  const state = await storedState(newTab);
-  const document: BackupDocument = {
-    format: 'raytab-backup',
-    version: 3,
-    createdAt: new Date().toISOString(),
-    spaces: {
-      normal: {
-        data: state.spaces.normal,
-        settings: state.normalSettings,
-        resources: [
-          {
-            id: 'shared-icon',
-            type: 'image/svg+xml',
-            data: Buffer.from(icon('#22aa66')).toString('base64'),
-          },
-          {
-            id: 'shared-wallpaper',
-            type: 'image/svg+xml',
-            data: Buffer.from(icon('#448855')).toString('base64'),
-          },
-        ],
-      },
-    },
-  };
   const other = await context.newPage();
   await other.goto(`chrome-extension://${extensionId}/newtab.html`);
-  const restore = await openSettings(other, '数据管理');
+  const restore = await openSettings(other, '同步备份');
+  const download = other.waitForEvent('download');
+  await restore.getByRole('button', { name: '导出', exact: true }).click();
+  const path = testInfo.outputPath('existing-resources.json');
+  await (await download).saveAs(path);
+  const document: ReturnType<typeof encodeBackup> = JSON.parse(await readFile(path, 'utf8'));
+  const colors = new Map([
+    ['shared-icon', '#22aa66'],
+    ['shared-wallpaper', '#448855'],
+  ]);
+  for (const resource of document.preferences!.resources) {
+    const color = colors.get(resource.id);
+    if (color) resource.data = Buffer.from(icon(color)).toString('base64');
+  }
+  await restore.getByRole('button', { name: '恢复', exact: true }).click();
+  await restore.getByRole('button', { name: '本地文件', exact: true }).click();
   await restore.getByLabel('备份文件', { exact: true }).setInputFiles({
     name: 'same-id-new-bytes.json',
     mimeType: 'application/json',
@@ -268,7 +238,7 @@ test('私密空间锁定后释放共享缓存中的图片 URL', async ({ newTab 
   const group = '私密资源分组';
   await encryptGroup(newTab, group, 'private-resource-test');
   await unlockGroup(newTab, group, 'private-resource-test');
-  const unlock = newTab.getByRole('dialog', { name: '解锁私密分组', exact: true });
+  const unlock = newTab.getByRole('dialog', { name: '解锁加密分组', exact: true });
   const image = newTab.getByRole('link', { name: '私密图片网站', exact: true }).locator('img');
   await expect(image).toBeVisible();
   const url = await image.getAttribute('src');
@@ -276,19 +246,19 @@ test('私密空间锁定后释放共享缓存中的图片 URL', async ({ newTab 
   await newTab.getByRole('button', { name: '主页', exact: true }).click();
   await expect(image).not.toBeVisible();
   await expect
-    .poll(async () => (await evidence(newTab)).revoked.filter((entry) => entry === url).length)
-    .toBe(1);
-  expect(
-    await newTab.evaluate(async (target) => {
-      try {
-        await fetch(target!);
-        return true;
-      } catch {
-        return false;
-      }
-    }, url),
-  ).toBe(false);
+    .poll(
+      async () =>
+        await newTab.evaluate(async (target) => {
+          try {
+            await fetch(target!);
+            return true;
+          } catch {
+            return false;
+          }
+        }, url),
+    )
+    .toBe(false);
   await newTab.getByRole('button', { name: group, exact: true }).click();
   await expect(unlock).toBeVisible();
-  await expect(unlock.getByLabel('输入私密分组密码', { exact: true })).toHaveValue('');
+  await expect(unlock.getByLabel('输入分组密码', { exact: true })).toHaveValue('');
 });

@@ -1,9 +1,9 @@
+import { createPopulatedState } from '../helpers/sites';
 import { expectFixtureCatalog, inspectFixtureVault } from '../helpers/catalog-fixture';
 import { encodeBackup } from '../../src/features/backup/group-codec';
-import { openDB } from 'idb';
 import { describe, expect, it, vi } from 'vitest';
 import { createRepository } from '../../src/storage/database';
-import { createInitialState, defaultSiteIcon, rayStateSchema } from '../../src/storage/model';
+import { createInitialState, defaultSiteIcon } from '../../src/storage/model';
 import { applyCommand } from '../../src/storage/operations';
 import * as cryptoModule from '../../src/security/crypto';
 import {
@@ -12,7 +12,7 @@ import {
   privateBackupPayload,
   restoreBackup,
 } from '../../src/features/backup/backup';
-import { createLegacyV4State, legacyNavigation } from '../helpers/legacy';
+import { createLegacyV4State, legacyNavigation, openLegacyDatabase } from '../helpers/legacy';
 
 const bytes = new Uint8Array([0, 255, 127, 13, 10, 42]);
 const image = () => new Blob([bytes], { type: 'image/png' });
@@ -21,64 +21,50 @@ const encoded = (id: string) => ({
   type: 'image/png',
   data: btoa(String.fromCharCode(...bytes)),
 });
-async function fixtureDatabase(name: string) {
-  return openDB(name, 3, {
-    upgrade(db) {
-      for (const store of ['state', 'resources', 'vault', 'wallpapers'])
-        db.createObjectStore(store);
-    },
-  });
-}
-
 describe('atomic icon data and its conversion boundary', () => {
-  it('converts saved transparent bases once and keeps site data and original resource bytes', async () => {
+  it('keeps original images and navigation when importing retired icon choices from disk or backup', async () => {
     const name = crypto.randomUUID();
-    const db = await fixtureDatabase(name);
-    const before = createInitialState();
-    const original = before.spaces.normal.sites[0];
-    const raw = {
-      ...before,
-      spaces: {
-        ...before.spaces,
-        normal: {
-          ...before.spaces.normal,
-          sites: before.spaces.normal.sites.map((site, index) =>
-            index
-              ? site
-              : {
-                  ...site,
-                  icon: { source: 'resource', resourceId: 'kept-icon' },
-                  iconBackground: { mode: 'transparent' },
-                },
-          ),
-        },
-      },
+    const db = await openLegacyDatabase(name);
+    const state = createPopulatedState();
+    const sites = state.spaces.normal.sites;
+    sites[0].icon = { source: 'auto', resourceId: 'cached' };
+    sites[1].icon = { source: 'resource', resourceId: 'uploaded' };
+    const resources = new Map([
+      ['cached', image()],
+      ['uploaded', new Blob(['uploaded bytes'], { type: 'image/webp' })],
+    ]);
+    const rawSpace = {
+      ...state.spaces.normal,
+      sites: sites.map((site, index) =>
+        index < 2
+          ? {
+              ...site,
+              icon: { ...site.icon, display: index ? 'logo' : 'full' },
+              iconBackground: { mode: 'transparent' },
+            }
+          : site,
+      ),
     };
-    await db.put('state', raw, 'current');
-    await db.put('resources', image(), 'kept-icon');
+    await db.put('state', { ...state, spaces: { ...state.spaces, normal: rawSpace } }, 'current');
+    for (const [id, blob] of resources) await db.put('resources', blob, id);
     let repo = createRepository(name);
     try {
       const converted = await repo.read();
-      expect(converted.revision).toBe(before.revision + 1);
-      expect(converted.spaces.normal.sites[0]).toEqual({
-        ...original,
-        icon: { source: 'resource', resourceId: 'kept-icon' },
-        iconBackground: { mode: 'auto' },
-      });
-      expect(new Uint8Array(await (await repo.resource('kept-icon'))!.arrayBuffer())).toEqual(
-        bytes,
-      );
+      expect(converted).toEqual({ ...state, revision: state.revision + 1 });
       expectFixtureCatalog(await db.get('state', 'current'), converted);
-      const backup = await createBackup(converted, new Map([['kept-icon', image()]]), 'normal');
+      const backup = await createBackup(converted, resources, 'normal');
       const imported = await parseBackup({
         ...backup,
-        spaces: { normal: { ...backup.spaces.normal, data: raw.spaces.normal } },
+        spaces: { normal: { ...backup.spaces.normal, data: rawSpace } },
       });
       const restored = await restoreBackup(createInitialState(), imported, 'replace');
-      expect(restored.state.spaces.normal.sites[0]).toEqual(converted.spaces.normal.sites[0]);
-      expect(new Uint8Array(await restored.resources.get('kept-icon')!.arrayBuffer())).toEqual(
-        bytes,
-      );
+      expect(restored.state.spaces.normal).toEqual(state.spaces.normal);
+      for (const [id, original] of resources) {
+        for (const result of [await repo.resource(id), restored.resources.get(id)]) {
+          expect(result?.type).toEqual(original.type);
+          expect(await result?.arrayBuffer()).toEqual(await original.arrayBuffer());
+        }
+      }
       await repo.close();
       repo = createRepository(name);
       expect(await repo.read()).toEqual(converted);
@@ -87,9 +73,10 @@ describe('atomic icon data and its conversion boundary', () => {
       db.close();
     }
   });
+
   it('converts v4 once while preserving navigation, original image bytes and physical DB version', async () => {
     const name = crypto.randomUUID();
-    const db = await fixtureDatabase(name);
+    const db = await openLegacyDatabase(name);
     const old = createLegacyV4State();
     old.spaces.normal.sites[0].iconId = 'old-icon';
     old.spaces.normal.sites[0].url = 'https://example.com/Case/?x=%2F&x=1#Keep';
@@ -124,7 +111,7 @@ describe('atomic icon data and its conversion boundary', () => {
 
   it('rejects invalid known data without writing a partially converted state', async () => {
     const name = crypto.randomUUID();
-    const db = await fixtureDatabase(name);
+    const db = await openLegacyDatabase(name);
     const old = createLegacyV4State();
     old.spaces.normal.sites[0].color = 'invalid';
     await db.put('state', old, 'current');
@@ -136,124 +123,24 @@ describe('atomic icon data and its conversion boundary', () => {
       expect(new Uint8Array(await (await db.get('resources', 'untouched')).arrayBuffer())).toEqual(
         bytes,
       );
-      const current = createInitialState();
+      const current = createPopulatedState();
       const { icon, iconBackground, ...site } = current.spaces.normal.sites[0];
-      expect(
-        rayStateSchema.safeParse({
-          ...current,
-          spaces: {
-            ...current.spaces,
-            normal: {
-              ...current.spaces.normal,
-              sites: [{ ...site, color: '#123456', iconId: 'old' }],
-            },
-          },
-        }).success,
-      ).toBe(false);
-    } finally {
-      await repo.close();
-      db.close();
-    }
-  });
-
-  it.each(['auto', 'resource'] as const)(
-    'removes saved %s display choices once without losing navigation or image bytes',
-    async (source) => {
-      const name = crypto.randomUUID();
-      const db = await fixtureDatabase(name);
-      const initial = createInitialState();
-      initial.spaces.normal.sites[0].icon = { source, resourceId: 'saved-icon' };
-      const saved = {
-        ...initial,
+      const mixedFormat = {
+        ...current,
         spaces: {
-          ...initial.spaces,
+          ...current.spaces,
           normal: {
-            ...initial.spaces.normal,
-            sites: initial.spaces.normal.sites.map((site, index) =>
-              index === 0 ? { ...site, icon: { ...site.icon, display: 'logo' } } : site,
-            ),
+            ...current.spaces.normal,
+            sites: [{ ...site, color: '#123456', iconId: 'old' }],
           },
         },
       };
-      await db.put('state', saved, 'current');
-      await db.put('resources', image(), 'saved-icon');
-      let repo = createRepository(name);
-      try {
-        const converted = await repo.read();
-        expect(converted).toEqual({ ...initial, revision: initial.revision + 1 });
-        expectFixtureCatalog(await db.get('state', 'current'), converted);
-        expect(new Uint8Array(await (await repo.resource('saved-icon'))!.arrayBuffer())).toEqual(
-          bytes,
-        );
-        await repo.close();
-        repo = createRepository(name);
-        expect(await repo.read()).toEqual(converted);
-        expectFixtureCatalog(await db.get('state', 'current'), converted);
-      } finally {
-        await repo.close();
-        db.close();
-      }
-    },
-  );
-
-  it('cleans current encrypted display choices only after authentication and retains cached website images', async () => {
-    const name = crypto.randomUUID();
-    const db = await fixtureDatabase(name);
-    const initial = createInitialState();
-    initial.privateSecurity = { protected: true, locked: true };
-    const space = {
-      ...initial.spaces.private,
-      sites: [
-        {
-          ...initial.spaces.normal.sites[0],
-          id: 'private-current',
-          groupId: initial.spaces.private.groups[0].id,
-          icon: { source: 'auto', resourceId: 'cached-private', display: 'full' },
-        },
-      ],
-    };
-    const envelope = await cryptoModule.encryptJson(
-      { schemaVersion: 5, space, overrides: {}, resources: [encoded('cached-private')] },
-      'vault-password',
-    );
-    await db.put('state', initial, 'current');
-    await db.put('vault', envelope, 'private');
-    const repo = createRepository(name);
-    try {
-      const locked = await repo.read();
-      expect(locked).toEqual({ ...initial, revision: initial.revision + 1 });
-      expectFixtureCatalog(await db.get('state', 'current'), locked);
-      expect(await db.get('vault', 'private')).toEqual(envelope);
-      await expect(repo.unlockPrivate('wrong-password')).rejects.toThrow();
-      expect(await db.get('vault', 'private')).toEqual(envelope);
-      const unlocked = await repo.unlockPrivate('vault-password');
-      expect(unlocked.revision).toBe(locked.revision + 1);
-      expect(unlocked.spaces.private.sites[0].icon).toEqual({
-        source: 'auto',
-        resourceId: 'cached-private',
-      });
-      expect(new Uint8Array(await (await repo.resource('cached-private'))!.arrayBuffer())).toEqual(
+      await db.put('state', mixedFormat, 'current');
+      await expect(repo.read()).rejects.toThrow();
+      expect(await db.get('state', 'current')).toEqual(mixedFormat);
+      expect(new Uint8Array(await (await db.get('resources', 'untouched')).arrayBuffer())).toEqual(
         bytes,
       );
-      const cleaned = await db.get('vault', 'private');
-      const plaintext = await inspectFixtureVault(db, 'vault-password');
-      expect(plaintext.groups).toEqual([
-        {
-          group: space.groups[0],
-          folders: [],
-          sites: [
-            {
-              ...space.sites[0],
-              icon: { source: 'auto', resourceId: 'cached-private' },
-            },
-          ],
-        },
-      ]);
-      expect(plaintext.resources).toEqual([encoded('cached-private')]);
-      await repo.lockPrivate();
-      expect((await repo.unlockPrivate('vault-password')).revision).toBe(unlocked.revision);
-      expect(await db.get('vault', 'private')).toEqual(cleaned);
-      expect(await db.get('resources', 'cached-private')).toBeUndefined();
     } finally {
       await repo.close();
       db.close();
@@ -262,7 +149,7 @@ describe('atomic icon data and its conversion boundary', () => {
 
   it('authenticates unversioned private vaults before rewriting only the known plaintext format', async () => {
     const name = crypto.randomUUID();
-    const db = await fixtureDatabase(name);
+    const db = await openLegacyDatabase(name);
     const old = createLegacyV4State();
     old.spaces.private.sites = [
       {
@@ -321,10 +208,11 @@ describe('atomic icon data and its conversion boundary', () => {
   it('retains shared references and removes unreferenced public and encrypted private assets', async () => {
     const name = crypto.randomUUID();
     const repo = createRepository(name);
-    const db = await fixtureDatabase(name);
+    const db = await openLegacyDatabase(name);
     try {
       await repo.update(
         (state) => {
+          state.spaces.normal.sites = createPopulatedState().spaces.normal.sites;
           state.spaces.normal.sites[0].icon = { source: 'resource', resourceId: 'shared' };
           state.spaces.normal.sites[1].icon = { source: 'auto', resourceId: 'shared' };
           const normal = state.spaces.normal.sites[0];

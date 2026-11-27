@@ -1,5 +1,6 @@
+import { createPopulatedState } from '../helpers/sites';
 import { describe, expect, it } from 'vitest';
-import { createInitialState, rayStateSchema, type RayState } from '../../src/storage/model';
+import { rayStateSchema, type RayState } from '../../src/storage/model';
 import { applyCommand } from '../../src/storage/operations';
 import {
   navigationDropCommand,
@@ -8,7 +9,7 @@ import {
 } from '../../src/features/navigation/navigation-drop';
 
 function setup() {
-  const state = createInitialState();
+  const state = createPopulatedState();
   const groupId = state.local.activeGroup.normal;
   applyCommand(state, { type: 'save-group', spaceId: 'normal', id: 'second', name: 'Second' });
   applyCommand(state, {

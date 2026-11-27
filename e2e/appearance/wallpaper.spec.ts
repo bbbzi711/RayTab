@@ -3,13 +3,11 @@ import type { Page } from '@playwright/test';
 import { addSite, expect, test } from '../fixtures';
 import { cacheInfo } from '../storage/inspect';
 import { paintedArtwork } from '../artwork';
-import { addGroup, encryptGroup, unlockGroup } from '../helpers';
+import { addGroup, encryptGroup, openSettings, unlockGroup } from '../helpers';
 import { RAY_DATABASE_NAME } from '../../src/storage/connection';
 
 async function wallpaperSettings(page: Page) {
-  await page.getByRole('button', { name: '设置', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
-  await settings.getByRole('tab', { name: '主题壁纸', exact: true }).click();
+  const settings = await openSettings(page, '主题壁纸');
   await settings.getByRole('combobox', { name: '壁纸来源', exact: true }).click();
   await page.getByRole('option', { name: '自定义', exact: true }).click();
   await expect(settings.getByRole('button', { name: '使用本地壁纸', exact: true })).toBeVisible();

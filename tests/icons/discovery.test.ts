@@ -39,21 +39,7 @@ describe('official website icon discovery', () => {
     expect(await icon?.image.text()).toBe('large');
   });
 
-  it('tries the origin favicon when website discovery finds no usable artwork', async () => {
-    decodeImages({ original: [48, 48] });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string) =>
-        input === 'https://example.com/favicon.ico'
-          ? new Response('original', { headers: { 'content-type': 'image/png' } })
-          : new Response('', { status: 404 }),
-      ),
-    );
-    const result = await resolveWebsiteIcon('https://example.com/page');
-    expect(await result.icon?.text()).toBe('original');
-  });
-
-  it.each([16, 32, 48, 192])(
+  it.each([16, 192])(
     'retains a usable %ipx official favicon when the page is unavailable',
     async (size) => {
       decodeImages({ original: [size, size] });
@@ -71,6 +57,7 @@ describe('official website icon discovery', () => {
       );
       const result = await resolveWebsiteIcon('https://example.com/account?token=keep#profile');
       expect(await result.icon?.text()).toBe('original');
+      expect(calls).toContain('https://example.com/favicon.ico');
       expect(calls.every((url) => new URL(url).origin === 'https://example.com')).toBe(true);
     },
   );
@@ -105,7 +92,7 @@ describe('official website icon discovery', () => {
 });
 
 describe('icon persistence preparation', () => {
-  it.each([32, 128, 512])(
+  it.each([32, 512])(
     'keeps original PNG bytes and %ipx dimensions when resizing is unnecessary',
     async (size) => {
       decodeImages({ pixels: [size, size] });

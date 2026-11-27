@@ -56,10 +56,6 @@ export async function unlockGroup(page: Page, name: string, password: string) {
   );
 }
 
-export async function expectIconOptions(editor: Locator) {
-  await expect(editor.getByRole('radiogroup', { name: '图标来源', exact: true })).toBeVisible();
-}
-
 export async function openDesktopMenu(page: Page) {
   const workspace = page.getByTestId('desktop');
   const bounds = await workspace.boundingBox();
@@ -73,13 +69,12 @@ export async function openDesktopMenu(page: Page) {
 export async function failNextWrite(page: Page) {
   await page.evaluate(() => {
     const original = IDBDatabase.prototype.transaction;
-    let pending = true;
     IDBDatabase.prototype.transaction = function (
       this: IDBDatabase,
       ...args: Parameters<typeof original>
     ) {
-      if (pending && args[1] === 'readwrite') {
-        pending = false;
+      if (args[1] === 'readwrite') {
+        IDBDatabase.prototype.transaction = original;
         throw new DOMException('E2E injected write failure', 'QuotaExceededError');
       }
       return Reflect.apply(original, this, args);

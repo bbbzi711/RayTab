@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { zodResolver } from '@hookform/resolvers/zod';
 import {
   nameSchema,
   siteEditorSchema,
@@ -28,14 +27,8 @@ describe('navigation form validation', () => {
       if (!result.success) expect(result.error.issues[0].path).toEqual(['textIcon']);
     },
   );
-  it('passes normalized values through the standard RHF resolver without losing URL details', async () => {
-    const resolver = zodResolver(siteEditorSchema);
-    const result = await resolver(form, undefined, {
-      fields: {},
-      shouldUseNativeValidation: false,
-    });
-    expect(result.errors).toEqual({});
-    expect(result.values).toMatchObject({
+  it('trims the title and adds HTTPS while preserving the supplied path, query and fragment', () => {
+    expect(siteEditorSchema.parse(form)).toMatchObject({
       title: 'Example',
       url: 'https://example.test/path?q=raytab#section',
     });

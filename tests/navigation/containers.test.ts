@@ -1,5 +1,6 @@
+import { createPopulatedState } from '../helpers/sites';
 import { describe, expect, it } from 'vitest';
-import { createInitialState, rayStateSchema, type RayState } from '../../src/storage/model';
+import { rayStateSchema, type RayState } from '../../src/storage/model';
 import { applyCommand } from '../../src/storage/operations';
 
 const rootIds = (state: RayState, groupId = state.local.activeGroup.normal) =>
@@ -14,7 +15,7 @@ const rootIds = (state: RayState, groupId = state.local.activeGroup.normal) =>
 
 describe('mixed navigation containers', () => {
   it('starts flat and lets folders and websites sort before each other', () => {
-    const state = createInitialState();
+    const state = createPopulatedState();
     const groupId = state.local.activeGroup.normal;
     const [first, second] = state.spaces.normal.sites;
     expect(state.spaces.normal.folders).toEqual([]);
@@ -54,7 +55,7 @@ describe('mixed navigation containers', () => {
   });
 
   it('dissolves a folder at its position while preserving website order and URLs', () => {
-    const state = createInitialState();
+    const state = createPopulatedState();
     const groupId = state.local.activeGroup.normal;
     const [first, second, third] = state.spaces.normal.sites;
     const urls = state.spaces.normal.sites.map((item) => item.url);
@@ -87,7 +88,7 @@ describe('mixed navigation containers', () => {
   });
 
   it('moves a group’s mixed contents and folder children without losing their order', () => {
-    const state = createInitialState();
+    const state = createPopulatedState();
     const groupId = state.local.activeGroup.normal;
     const [first, second] = state.spaces.normal.sites;
     applyCommand(state, { type: 'save-group', spaceId: 'normal', id: 'target', name: 'Target' });
@@ -113,6 +114,7 @@ describe('mixed navigation containers', () => {
       beforeId: second.id,
     });
     const order = rootIds(state);
+    const originalSites = state.spaces.normal.sites.map(({ id, url }) => ({ id, url }));
     applyCommand(state, {
       type: 'delete-group',
       spaceId: 'normal',
@@ -121,12 +123,22 @@ describe('mixed navigation containers', () => {
     });
     expect(rootIds(state)).toEqual(order);
     expect(state.spaces.normal.sites.every((item) => item.groupId === 'target')).toBe(true);
+    expect(state.local.activeGroup.normal).toBe('target');
+    expect(state.spaces.normal.sites.map(({ id, url }) => ({ id, url }))).toEqual(originalSites);
     expect(first.folderId).toBe('folder');
+    expect(() =>
+      applyCommand(state, {
+        type: 'delete-group',
+        spaceId: 'normal',
+        id: 'target',
+        destinationGroupId: 'missing',
+      }),
+    ).toThrow('messages.keepAtLeastOneGroup');
     expect(rayStateSchema.safeParse(state).success).toBe(true);
   });
 
-  it('rejects invalid destinations and batches before changing anything', () => {
-    const state = createInitialState();
+  it('rejects a folder or sort target outside the destination without changing the collection', () => {
+    const state = createPopulatedState();
     const groupId = state.local.activeGroup.normal;
     const id = state.spaces.normal.sites[0].id;
     applyCommand(state, { type: 'save-group', spaceId: 'normal', id: 'target', name: 'Target' });
@@ -157,15 +169,6 @@ describe('mixed navigation containers', () => {
         beforeId: 'other-folder',
       }),
     ).toThrow('messages.theSortTargetIsNotInTheDestination');
-    expect(() =>
-      applyCommand(state, {
-        type: 'move-sites',
-        spaceId: 'normal',
-        ids: [id, 'missing'],
-        groupId: 'target',
-        folderId: null,
-      }),
-    ).toThrow('messages.theSiteDoesNotExist');
     expect(state).toEqual(before);
   });
 });

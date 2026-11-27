@@ -1,6 +1,7 @@
+import { openLegacyDatabase } from '../helpers/legacy';
+import { createPopulatedState } from '../helpers/sites';
 import { expectFixtureCatalog } from '../helpers/catalog-fixture';
 import { encodeBackup } from '../../src/features/backup/group-codec';
-import { openDB } from 'idb';
 import { describe, expect, it } from 'vitest';
 import { createBackup, parseBackup, restoreBackup } from '../../src/features/backup/backup';
 import { encryptJson } from '../../src/security/crypto';
@@ -9,6 +10,10 @@ import { createInitialState, effectiveSettings } from '../../src/storage/model';
 import { applyCommand } from '../../src/storage/operations';
 
 const retiredSettings = {
+  showCardBackground: true,
+  cardOpacity: 0.95,
+  navigationCollapsed: true,
+  showGroups: false,
   customGreetings: { morning: ['An old custom greeting'] },
   textColorMode: 'custom',
   textColors: {
@@ -22,8 +27,10 @@ const retiredSettings = {
 };
 
 function populatedState() {
-  const state = createInitialState();
+  const state = createPopulatedState();
   state.revision = 9;
+  state.normalSettings.cardSize = 136;
+  state.spaces.normal.sites[0].url = 'https://example.com/Case/?a=1&a=2&encoded=%2F#Keep';
   state.normalSettings.wallpaperId = 'normal-wallpaper';
   state.spaces.normal.sites[0].icon = { source: 'auto', resourceId: 'normal-icon' };
   state.privateSettingOverrides = { showGreeting: false, wallpaperId: 'private-wallpaper' };
@@ -53,12 +60,7 @@ describe('retired preferences at existing data boundaries', () => {
       privateSettingOverrides: { ...state.privateSettingOverrides, ...retiredSettings },
     };
     const name = crypto.randomUUID();
-    const db = await openDB(name, 3, {
-      upgrade(database) {
-        for (const store of ['state', 'resources', 'vault', 'wallpapers'])
-          database.createObjectStore(store);
-      },
-    });
+    const db = await openLegacyDatabase(name);
     await db.put('state', stored, 'current');
     for (const [id, blob] of resources) await db.put('resources', blob, id);
     const repo = createRepository(name);

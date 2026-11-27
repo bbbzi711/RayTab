@@ -6,19 +6,15 @@ import { createRepository } from '../../src/storage/database';
 import { applyCommand } from '../../src/storage/operations';
 
 describe('private-space encryption', () => {
-  it('round-trips structured data without storing plaintext', async () => {
+  it('encrypts structured data and requires the correct password to recover it', async () => {
     const value = { title: '私密网站', url: 'https://private.example', bytes: [1, 2, 3] };
     const encrypted = await encryptJson(value, 'correct horse');
     expect(encryptedEnvelopeSchema.safeParse(encrypted).success).toBe(true);
     expect(JSON.stringify(encrypted)).not.toContain(value.title);
     await expect(decryptJson(encrypted, 'correct horse')).resolves.toEqual(value);
-  });
-
-  it('rejects weak and incorrect passwords', async () => {
     await expect(encryptJson({}, '123')).rejects.toThrow(
       'messages.thePasswordMustContainAtLeast6Characters',
     );
-    const encrypted = await encryptJson({ secret: true }, 'right-password');
     await expect(decryptJson(encrypted, 'wrong-password')).rejects.toThrow(
       'messages.thePasswordIsIncorrectOrTheEncryptedDataIsDamaged',
     );

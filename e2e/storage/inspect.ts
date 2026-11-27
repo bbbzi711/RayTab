@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { RayState } from '../../src/storage/model';
+import type { GroupCatalog } from '../../src/storage/catalog';
 import { RAY_DATABASE_NAME } from '../../src/storage/connection';
 
 export async function storedState(page: Page) {
@@ -10,9 +10,9 @@ export async function storedState(page: Page) {
       request.onerror = () => reject(request.error);
     });
     try {
-      return await new Promise<RayState>((resolve, reject) => {
+      return await new Promise<GroupCatalog>((resolve, reject) => {
         const request = db.transaction('state', 'readonly').objectStore('state').get('current');
-        request.onsuccess = () => resolve(request.result as RayState);
+        request.onsuccess = () => resolve(request.result as GroupCatalog);
         request.onerror = () => reject(request.error);
       });
     } finally {
@@ -32,9 +32,9 @@ export async function savedNavigation(page: Page, title: string) {
       try {
         const tx = db.transaction(['state', 'resources'], 'readonly');
         const [state, resources] = await Promise.all([
-          new Promise<RayState>((resolve, reject) => {
+          new Promise<GroupCatalog>((resolve, reject) => {
             const request = tx.objectStore('state').get('current');
-            request.onsuccess = () => resolve(request.result as RayState);
+            request.onsuccess = () => resolve(request.result as GroupCatalog);
             request.onerror = () => reject(request.error);
           }),
           new Promise<IDBValidKey[]>((resolve, reject) => {
@@ -43,7 +43,9 @@ export async function savedNavigation(page: Page, title: string) {
             request.onerror = () => reject(request.error);
           }),
         ]);
-        const sites = state.spaces.normal.sites.filter((site) => site.title === title);
+        const sites = state.groups.flatMap((entry) =>
+          entry.storage === 'plain' ? entry.sites.filter((site) => site.title === title) : [],
+        );
         return {
           sites,
           resourceCount: resources.length,
@@ -72,14 +74,15 @@ export async function seedLargeNavigation(page: Page) {
     try {
       // This isolated database contains the state created by the extension fixture.
       // Reload below also exercises the application's persisted-state validation.
-      const state = await new Promise<RayState>((resolve, reject) => {
+      const state = await new Promise<GroupCatalog>((resolve, reject) => {
         const request = db.transaction('state').objectStore('state').get('current');
-        request.onsuccess = () => resolve(request.result as RayState);
+        request.onsuccess = () => resolve(request.result as GroupCatalog);
         request.onerror = () => reject(request.error);
       });
-      const groupId = state.spaces.normal.groups[0].id;
-      const template = state.spaces.normal.sites[0];
-      state.spaces.normal.folders = Array.from({ length: 100 }, (_, index) => ({
+      const group = state.groups.find((entry) => entry.storage === 'plain');
+      if (!group) throw new Error('The onboarding fixture needs a home group');
+      const groupId = group.group.id;
+      group.folders = Array.from({ length: 100 }, (_, index) => ({
         id: `stress-folder-${index}`,
         groupId,
         name: `批量文件夹 ${index}`,
@@ -88,8 +91,11 @@ export async function seedLargeNavigation(page: Page) {
         updatedAt: 0,
         changeId: `stress-folder-change-${index}`,
       }));
-      state.spaces.normal.sites = Array.from({ length: 1000 }, (_, index) => ({
-        ...template,
+      group.sites = Array.from({ length: 1000 }, (_, index) => ({
+        groupId,
+        createdAt: 1,
+        updatedAt: 1,
+        iconBackground: { mode: 'auto' },
         id: `stress-site-${index}`,
         changeId: `stress-site-change-${index}`,
         folderId: index < 500 ? null : `stress-folder-${index % 100}`,

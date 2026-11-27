@@ -41,9 +41,7 @@ test('Popup 获取未知网站图标，重复提交只保存一份，离线重�
   try {
     await iconRequested.promise;
     await expect(popup.getByLabel('网址', { exact: true })).toBeDisabled();
-    await popup
-      .getByRole('form', { name: '快速添加到普通空间', exact: true })
-      .dispatchEvent('submit');
+    await popup.getByRole('form', { name: '添加网站', exact: true }).dispatchEvent('submit');
     expect((await savedNavigation(newTab, 'Popup 本地图标')).sites).toHaveLength(0);
   } finally {
     releaseIcon.resolve();
@@ -206,7 +204,7 @@ test('Popup 收到 pagehide 后，晚到的图标结果不会新增网站或资�
   }
   await expect(
     popup
-      .getByRole('form', { name: '快速添加到普通空间', exact: true })
+      .getByRole('form', { name: '添加网站', exact: true })
       .getByRole('button', { name: /^(添加网站|正在获取图标…)$/ }),
   ).toBeEnabled();
   await expect(popup.getByRole('status')).toHaveCount(0);

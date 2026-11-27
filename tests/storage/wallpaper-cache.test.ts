@@ -2,12 +2,12 @@ import { openDB } from 'idb';
 import { describe, expect, it } from 'vitest';
 import { openRayDatabase } from '../../src/storage/connection';
 import { createRepository } from '../../src/storage/database';
-import { createInitialState } from '../../src/storage/model';
+import { createPopulatedState } from '../helpers/sites';
 
 describe('local wallpaper cache', () => {
   it('adds a disposable cache without rewriting saved navigation, image bytes or encrypted vaults', async () => {
     const name = crypto.randomUUID();
-    const before = createInitialState();
+    const before = createPopulatedState();
     const old = await openDB(name, 2, {
       upgrade(db) {
         for (const store of ['state', 'resources', 'vault']) db.createObjectStore(store);

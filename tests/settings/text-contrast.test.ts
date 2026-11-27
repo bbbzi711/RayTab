@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveHomeTextColors } from '../../src/features/appearance/text-colors';
-import { defaultSettings } from '../../src/storage/model';
+import { defaultSettings, type SpaceSettings } from '../../src/storage/model';
 
 // Contrast is a reading requirement; the theme may choose any color that meets it.
 function luminance(channels: number[]) {
@@ -21,38 +21,32 @@ function assertReadable(colors: ReturnType<typeof resolveHomeTextColors>, backgr
 }
 
 describe('home text readability', () => {
-  it('keeps every home text role readable over the default dark image backdrop', () => {
-    assertReadable(resolveHomeTextColors(defaultSettings), [16, 24, 41]);
-  });
-  it('keeps text readable over bright solid colors and dark gradients', () => {
-    assertReadable(
-      resolveHomeTextColors({
-        ...defaultSettings,
-        background: 'color',
-        solidColor: '#ffffff',
-        overlay: 0,
-      }),
-      [255, 255, 255],
-    );
-    assertReadable(
-      resolveHomeTextColors({
-        ...defaultSettings,
+  const scenes: { name: string; settings: Partial<SpaceSettings>; backdrop: number[] }[] = [
+    { name: 'the default image', settings: {}, backdrop: [16, 24, 41] },
+    {
+      name: 'a white background',
+      settings: { background: 'color', solidColor: '#ffffff', overlay: 0 },
+      backdrop: [255, 255, 255],
+    },
+    {
+      name: 'a dark gradient',
+      settings: {
         background: 'gradient',
         gradient: 'linear-gradient(#102020, #203030)',
         overlay: 0,
-      }),
-      [32, 48, 48],
-    );
-  });
-  it('accounts for a dark overlay when choosing text for a bright source', () => {
-    assertReadable(
-      resolveHomeTextColors({
-        ...defaultSettings,
-        background: 'color',
-        solidColor: '#ffffff',
-        overlay: 0.8,
-      }),
-      [51, 51, 51],
-    );
-  });
+      },
+      backdrop: [32, 48, 48],
+    },
+    {
+      name: 'white with a dark overlay',
+      settings: { background: 'color', solidColor: '#ffffff', overlay: 0.8 },
+      backdrop: [51, 51, 51],
+    },
+  ];
+  it.each(scenes)(
+    'keeps every home text role at 4.5:1 contrast over $name',
+    ({ settings, backdrop }) => {
+      assertReadable(resolveHomeTextColors({ ...defaultSettings, ...settings }), backdrop);
+    },
+  );
 });

@@ -51,7 +51,7 @@ test('简洁模式桌面空白可打开设置，搜索输入保留原生右键�
   expect(prevented).toBe(false);
 });
 
-test('小窗口删除超长名称时确认文字完整换行，取消后保留网站', async ({ newTab }) => {
+test('窄屏删除长名称的网站时可读完整名称，取消保留，确认后重载仍然删除', async ({ newTab }) => {
   const name = 'W'.repeat(80);
   await addSite(newTab, name, 'https://github.com/extreme');
   await newTab.setViewportSize({ width: 320, height: 360 });
@@ -66,6 +66,13 @@ test('小窗口删除超长名称时确认文字完整换行，取消后保留�
 
   await confirmation.getByRole('button', { name: '取消', exact: true }).click();
   await expect(site).toBeVisible();
+  await site.click({ button: 'right' });
+  await newTab.getByRole('menuitem', { name: '删除', exact: true }).click();
+  await confirmation.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(site).toHaveCount(0);
+  await newTab.reload();
+  await expect(newTab.getByRole('button', { name: '设置', exact: true })).toBeVisible();
+  await expect(site).toHaveCount(0);
 });
 
 test('窄屏网站表单直接保存到当前文件夹，编辑与重载保持位置', async ({ newTab }) => {

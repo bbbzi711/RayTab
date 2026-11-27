@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   deduplicateBookmarks,
   parseBookmarkHtml,
@@ -8,7 +8,6 @@ import { createInitialState, rayStateSchema } from '../../src/storage/model';
 import { applyCommand } from '../../src/storage/operations';
 
 describe('bookmark import', () => {
-  afterEach(() => vi.unstubAllGlobals());
   const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>
     <DT><H3>开发</H3><DL><p>
       <DT><A HREF="https://github.com">GitHub</A>
@@ -24,14 +23,18 @@ describe('bookmark import', () => {
     ]);
   });
 
-  it('deduplicates canonical URLs while preserving the first item', () => {
-    const items = parseBookmarkHtml(html);
-    expect(
-      deduplicateBookmarks(items, ['https://GITHUB.com:443/'], 'skip-url').map(
-        (item) => item.title,
-      ),
-    ).toEqual(['Example']);
-    expect(deduplicateBookmarks(items, [], 'keep-all')).toHaveLength(2);
+  it('skips existing and repeated URLs, preserving the first bookmark unless all are requested', () => {
+    const [existing, first] = parseBookmarkHtml(html);
+    const duplicate = {
+      ...first,
+      url: 'https://EXAMPLE.com:443/path',
+      title: 'Other title',
+      path: ['Other'],
+    };
+    const incoming = [existing, first, duplicate];
+    const saved = ['https://GITHUB.com:443/'];
+    expect(deduplicateBookmarks(incoming, saved, 'skip-url')).toEqual([first]);
+    expect(deduplicateBookmarks(incoming, saved, 'keep-all')).toEqual(incoming);
   });
 
   it('reports empty and unsupported bookmark files clearly', () => {
@@ -75,18 +78,6 @@ describe('bookmark import', () => {
         path: [],
       },
     ]);
-  });
-
-  it('removes duplicates from the file as well as existing navigation', () => {
-    const duplicate = {
-      title: 'Duplicate',
-      url: 'https://example.com/path',
-      folder: 'Other',
-      path: ['Other'],
-    };
-    expect(
-      deduplicateBookmarks([...parseBookmarkHtml(html), duplicate], [], 'skip-url'),
-    ).toHaveLength(2);
   });
 
   it('keeps distinct paths, queries and fragments when skipping duplicate URLs', () => {

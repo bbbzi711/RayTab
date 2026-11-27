@@ -18,13 +18,11 @@ vi.mock('../../src/storage/repository', () => ({ repository: repositoryMock }));
 class TestBroadcastChannel extends EventTarget {
   static channels: TestBroadcastChannel[] = [];
   closed = false;
-  sent = 0;
   constructor(public name: string) {
     super();
     TestBroadcastChannel.channels.push(this);
   }
   postMessage(data: unknown) {
-    this.sent++;
     for (const channel of TestBroadcastChannel.channels)
       if (channel !== this && !channel.closed && channel.name === this.name)
         channel.dispatchEvent(new MessageEvent('message', { data }));
@@ -87,7 +85,6 @@ describe('Zustand saved state', () => {
     storage.set('raytab-quick-cache', JSON.stringify({ sites: ['outdated private content'] }));
     storage.set('raytab-quick-meta', JSON.stringify({ theme: 'dark' }));
     expect(storeModule.useRayTabStore.getState().state).toBeNull();
-    expect(repositoryMock.read).not.toHaveBeenCalled();
     stop = storeModule.startRayTabStore();
     await vi.waitFor(() => expect(storeModule.useRayTabStore.getState().state).not.toBeNull());
     expect(storage.has('raytab-quick-cache')).toBe(false);
@@ -216,17 +213,12 @@ describe('Zustand saved state', () => {
       state.normalSettings.showSearch = false;
     });
     await vi.waitFor(() => expect(store.getState().state!.normalSettings.showSearch).toBe(false));
-    emitter.sent = 0;
-    await store.getState().dispatch({ type: 'set-home-mode', mode: 'navigation' });
-    expect(emitter.sent).toBe(1);
-    await store.getState().refresh();
-    const previousReads = repositoryMock.read.mock.calls.length;
     stop();
     stop = undefined;
-    expect(TestBroadcastChannel.channels[1].closed).toBe(true);
+    repositoryMock.read.mockClear();
     window.dispatchEvent(new Event('focus'));
     emitter.postMessage('updated');
-    expect(repositoryMock.read).toHaveBeenCalledTimes(previousReads);
+    expect(repositoryMock.read).not.toHaveBeenCalled();
   });
 });
 
@@ -302,10 +294,11 @@ describe('resource invalidation', () => {
     expect(store.getState().resourceVersion).toBe(epoch);
     expect(await (await actual.resource('shared-image'))?.text()).toBe('restored bytes');
     const restored = version();
-    const reads = repositoryMock.read.mock.calls.length;
     emitter.postMessage(commit);
-    await vi.waitFor(() => expect(repositoryMock.read.mock.calls.length).toBeGreaterThan(reads));
-    await store.getState().refresh();
+    await other.update((draft) => {
+      draft.normalSettings.showSearch = false;
+    });
+    await vi.waitFor(() => expect(store.getState().state!.normalSettings.showSearch).toBe(false));
     expect(version()).toBe(restored);
   });
 

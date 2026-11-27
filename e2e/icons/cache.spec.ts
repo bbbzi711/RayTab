@@ -1,10 +1,11 @@
+import { paintedArtwork } from '../artwork';
 import { expect, test } from '../fixtures';
-import { readSiteImage, expectIconOptions } from '../helpers';
+import { readSiteImage } from '../helpers';
 
 const mark =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="12" y="12" width="104" height="104" rx="24" fill="#1677ff"/><path d="M40 64h48M64 40v48" stroke="white" stroke-width="12"/></svg>';
 
-test('官网 SVG 保存后离线重载，新标签页不重新请求图标', async ({ newTab, context }) => {
+test('官网 SVG 更换底色后保留原图，离线重载不再请求', async ({ newTab, context }) => {
   const domain = 'github.com';
   const requests: string[] = [];
   const unexpected: string[] = [];
@@ -35,35 +36,45 @@ test('官网 SVG 保存后离线重载，新标签页不重新请求图标', asy
   await expect(editor.getByRole('button', { name: '裁切图片', exact: true })).toBeEnabled();
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await expect(editor).not.toBeVisible();
-  const icon = newTab.getByRole('link', { name: '官网图标', exact: true }).locator('img');
+  const site = newTab.getByRole('link', { name: '官网图标', exact: true });
+  const icon = site.locator('img');
   await expect(icon).toBeVisible();
   expect(unexpected).toEqual([]);
-  const initialRequests = requests.length;
   expect(await readSiteImage(newTab, '官网图标')).toMatchObject({
     type: 'image/svg+xml',
     text: mark,
   });
 
+  const frame = site.getByTestId('site-icon');
+  const original = (await paintedArtwork(frame)).dominant;
+  expect(original).toBeDefined();
+  await site.click({ button: 'right' });
+  await newTab.getByRole('menuitem', { name: '编辑网站', exact: true }).click();
+  const edit = newTab.getByRole('dialog', { name: '编辑网站', exact: true });
+  const green = edit.getByRole('button', { name: '绿色', exact: true });
+  await green.click();
+  await edit.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(edit).not.toBeVisible();
+  const initialRequests = requests.length;
   await context.setOffline(true);
   await newTab.reload();
-  await expect(
-    newTab.getByRole('link', { name: '官网图标', exact: true }).locator('img'),
-  ).toBeVisible();
+  await expect(icon).toBeVisible();
   expect(
-    await newTab
-      .getByRole('link', { name: '官网图标', exact: true })
-      .locator('img')
-      .evaluate(
-        (image: HTMLImageElement) =>
-          image.src.startsWith('blob:') && image.complete && image.naturalWidth > 0,
-      ),
+    await icon.evaluate(async (image: HTMLImageElement) => {
+      await image.decode();
+      return image.src.startsWith('blob:') && image.naturalWidth > 0;
+    }),
   ).toBe(true);
+  expect((await paintedArtwork(frame)).dominant).toBe(original);
   expect(requests).toHaveLength(initialRequests);
   expect(unexpected).toEqual([]);
   expect(await readSiteImage(newTab, '官网图标')).toMatchObject({
     type: 'image/svg+xml',
     text: mark,
   });
+  await site.click({ button: 'right' });
+  await newTab.getByRole('menuitem', { name: '编辑网站', exact: true }).click();
+  await expect(green).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('网站图标重新获取失败保留已保存图片，重试保存与离线重载不丢失', async ({
@@ -95,7 +106,7 @@ test('网站图标重新获取失败保留已保存图片，重试保存与离�
   await link.click({ button: 'right' });
   await newTab.getByRole('menuitem', { name: '编辑网站', exact: true }).click();
   const edit = newTab.getByRole('dialog', { name: '编辑网站', exact: true });
-  await expectIconOptions(edit);
+
   await expect(
     edit.getByRole('complementary', { name: '图标预览', exact: true }).locator('img'),
   ).toBeVisible();

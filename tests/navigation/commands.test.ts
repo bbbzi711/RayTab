@@ -1,139 +1,42 @@
 import { describe, expect, it } from 'vitest';
 import { createRepository } from '../../src/storage/database';
-import {
-  createInitialState as emptyState,
-  effectiveSettings,
-  rayStateSchema,
-  searchEngineSchema,
-} from '../../src/storage/model';
+import { createInitialState, rayStateSchema } from '../../src/storage/model';
 import { applyCommand } from '../../src/storage/operations';
-
-function createInitialState() {
-  const state = emptyState();
-  const groupId = state.local.activeGroup.normal;
-  applyCommand(state, {
-    type: 'save-folder',
-    spaceId: 'normal',
-    id: 'test-folder',
-    groupId,
-    name: '资料',
-  });
-  applyCommand(state, {
-    type: 'move-site',
-    spaceId: 'normal',
-    id: state.spaces.normal.sites[0].id,
-    groupId,
-    folderId: 'test-folder',
-  });
-  return state;
-}
+import { createPopulatedState } from '../helpers/sites';
 
 describe('navigation data model', () => {
-  it('accepts safe search templates and requires a query placeholder', () => {
-    expect(
-      searchEngineSchema.safeParse({
-        id: 'custom',
-        name: 'Custom',
-        url: 'https://example.com/?q=%s',
-      }).success,
-    ).toBe(true);
-    expect(
-      searchEngineSchema.safeParse({ id: 'bad', name: 'Bad', url: 'https://example.com/' }).success,
-    ).toBe(false);
-  });
-
-  it('adds, edits, moves and deletes a site without breaking references', () => {
-    const state = createInitialState();
-    const spaceId = 'normal';
-    const folders = state.spaces.normal.folders;
-    const source = folders[0];
-    const target = { id: null };
-    applyCommand(state, {
-      type: 'save-site',
-      spaceId,
-      id: 'new-site',
-      groupId: state.local.activeGroup.normal,
-      folderId: source.id,
-      site: {
-        title: 'Example',
-        url: 'example.com',
-        icon: { source: 'auto' },
-        iconBackground: { mode: 'color', color: '#123456' },
-      },
-    });
-    const created = state.spaces.normal.sites.find((item) => item.id === 'new-site')!;
-    expect(created.url).toBe('https://example.com/');
-    applyCommand(state, {
-      type: 'move-site',
-      spaceId,
-      id: created.id,
-      groupId: state.local.activeGroup.normal,
-      folderId: target.id,
-    });
-    expect(created.folderId).toBe(target.id);
-    applyCommand(state, { type: 'delete-site', spaceId, id: created.id });
-    expect(state.spaces.normal.sites).not.toContainEqual(
-      expect.objectContaining({ id: created.id }),
-    );
+  it('removes a site and records its deletion for other devices', () => {
+    const state = createPopulatedState();
+    const site = state.spaces.normal.sites[0];
+    applyCommand(state, { type: 'delete-site', spaceId: 'normal', id: site.id });
+    expect(state.spaces.normal.sites.map(({ id }) => id)).not.toContain(site.id);
     expect(state.spaces.normal.tombstones).toContainEqual(
-      expect.objectContaining({ id: created.id, entity: 'site' }),
+      expect.objectContaining({ id: site.id, entity: 'site' }),
     );
     expect(rayStateSchema.safeParse(state).success).toBe(true);
   });
 
   it('deletes multiple sites atomically and records a tombstone for each one', () => {
-    const state = createInitialState();
+    const state = createPopulatedState();
     const deletingIds = state.spaces.normal.sites.slice(0, 2).map((site) => site.id);
     const remainingId = state.spaces.normal.sites[2].id;
 
-    applyCommand(state, { type: 'delete-sites', spaceId: 'normal', ids: deletingIds });
-
-    expect(state.spaces.normal.sites.some((site) => deletingIds.includes(site.id))).toBe(false);
-    expect(state.spaces.normal.sites).toContainEqual(expect.objectContaining({ id: remainingId }));
-    expect(
-      state.spaces.normal.tombstones
-        .filter((item) => item.entity === 'site' && deletingIds.includes(item.id))
-        .map((item) => item.id),
-    ).toEqual(deletingIds);
-    expect(rayStateSchema.safeParse(state).success).toBe(true);
-  });
-
-  it('does not partially delete a batch when one site is missing', () => {
-    const state = createInitialState();
-    const originalIds = state.spaces.normal.sites.map((site) => site.id);
-
+    const before = structuredClone(state);
     expect(() =>
       applyCommand(state, {
         type: 'delete-sites',
         spaceId: 'normal',
-        ids: [originalIds[0], 'missing-site'],
+        ids: [deletingIds[0], 'missing-site'],
       }),
     ).toThrow('messages.theSiteDoesNotExist');
-    expect(state.spaces.normal.sites.map((site) => site.id)).toEqual(originalIds);
-    expect(state.spaces.normal.tombstones).toEqual([]);
-  });
+    expect(state).toEqual(before);
+    applyCommand(state, { type: 'delete-sites', spaceId: 'normal', ids: deletingIds });
 
-  it('moves group content before deleting it and always retains one group', () => {
-    const state = createInitialState();
-    applyCommand(state, { type: 'save-group', spaceId: 'normal', id: 'work', name: '工作' });
-    const oldGroup = state.local.activeGroup.normal;
-    const originalSites = state.spaces.normal.sites.map(({ id, url }) => ({ id, url }));
-    applyCommand(state, {
-      type: 'delete-group',
-      spaceId: 'normal',
-      id: oldGroup,
-      destinationGroupId: 'work',
-    });
-    expect(state.local.activeGroup.normal).toBe('work');
-    expect(state.spaces.normal.sites.map(({ id, url }) => ({ id, url }))).toEqual(originalSites);
-    expect(() =>
-      applyCommand(state, {
-        type: 'delete-group',
-        spaceId: 'normal',
-        id: 'work',
-        destinationGroupId: 'missing',
-      }),
-    ).toThrow('messages.keepAtLeastOneGroup');
+    expect(state.spaces.normal.sites.some((site) => deletingIds.includes(site.id))).toBe(false);
+    expect(state.spaces.normal.sites).toContainEqual(expect.objectContaining({ id: remainingId }));
+    expect(state.spaces.normal.tombstones.map(({ entity, id }) => [entity, id]).sort()).toEqual(
+      deletingIds.map((id) => ['site', id]).sort(),
+    );
     expect(rayStateSchema.safeParse(state).success).toBe(true);
   });
 
@@ -142,7 +45,9 @@ describe('navigation data model', () => {
     applyCommand(state, { type: 'save-group', spaceId: 'normal', id: 'second', name: '第二页' });
     applyCommand(state, { type: 'save-group', spaceId: 'normal', id: 'third', name: '第三页' });
     const originalFirst = state.spaces.normal.groups.find((item) => item.order === 0)!;
-    const previousChange = originalFirst.changeId;
+    const previousChanges = new Map(
+      state.spaces.normal.groups.map(({ id, changeId }) => [id, changeId]),
+    );
     applyCommand(state, {
       type: 'move-group',
       spaceId: 'normal',
@@ -151,67 +56,20 @@ describe('navigation data model', () => {
     });
     const ordered = [...state.spaces.normal.groups].sort((a, b) => a.order - b.order);
     expect(ordered.map((item) => item.id)).toEqual(['third', originalFirst.id, 'second']);
-    expect(originalFirst.changeId).not.toBe(previousChange);
+    for (const group of ordered) expect(group.changeId).not.toBe(previousChanges.get(group.id));
     expect(rayStateSchema.safeParse(state).success).toBe(true);
-  });
-
-  it('inherits private settings and can remove one override', () => {
-    const state = createInitialState();
-    applyCommand(state, {
-      type: 'settings',
-      spaceId: 'normal',
-      patch: { theme: 'dark', showClock: false },
-    });
-    expect(effectiveSettings(state, 'private')).toMatchObject({ theme: 'dark', showClock: false });
-    applyCommand(state, { type: 'settings', spaceId: 'private', patch: { showClock: true } });
-    expect(effectiveSettings(state, 'private').showClock).toBe(true);
-    applyCommand(state, { type: 'reset-private-setting', keys: ['showClock'] });
-    expect(effectiveSettings(state, 'private').showClock).toBe(false);
   });
 });
 
 describe('repository transactions', () => {
-  it('preserves URL parameters and fragments through saving, moving and reopening', async () => {
-    const name = crypto.randomUUID();
-    const repo = createRepository(name);
-    const url = 'https://example.com/Docs%2FPage?token=AbC%2B123&tag=One&tag=two&empty=#Section-2';
-    await repo.update((state) => {
-      const groups = state.spaces.normal.groups;
-      applyCommand(state, {
-        type: 'save-site',
-        spaceId: 'normal',
-        id: 'original-url',
-        groupId: groups[0].id,
-        folderId: null,
-        site: {
-          title: 'Original',
-          url,
-          icon: { source: 'auto' },
-          iconBackground: { mode: 'color', color: '#123456' },
-        },
-      });
-      applyCommand(state, {
-        type: 'move-site',
-        spaceId: 'normal',
-        id: 'original-url',
-        groupId: groups[0].id,
-        folderId: null,
-      });
-    });
-    await repo.close();
-    const reopened = createRepository(name);
-    expect(
-      (await reopened.read()).spaces.normal.sites.find((site) => site.id === 'original-url')?.url,
-    ).toBe(url);
-    await reopened.close();
-  });
-
   it('serializes writes from multiple tabs and rejects stale edits', async () => {
     const name = crypto.randomUUID();
     const first = createRepository(name);
     const second = createRepository(name);
-    const initial = await first.read();
-    const site = initial.spaces.normal.sites[0];
+    await first.update((state) => {
+      state.spaces.normal.sites = createPopulatedState().spaces.normal.sites;
+    });
+    const site = (await second.read()).spaces.normal.sites[0];
     await first.update((state) =>
       applyCommand(state, {
         type: 'save-site',
@@ -248,6 +106,7 @@ describe('repository transactions', () => {
     const first = createRepository(name);
     const initial = await first.read();
     const originalGroup = initial.local.activeGroup.normal;
+    const url = 'https://example.com/Docs%2FPage?token=AbC%2B123&tag=One&tag=two&empty=#Section-2';
     await first.update((state) => {
       applyCommand(state, { type: 'save-group', spaceId: 'normal', id: 'work', name: 'Work' });
       applyCommand(state, {
@@ -265,7 +124,7 @@ describe('repository transactions', () => {
         folderId: 'research',
         site: {
           title: 'Docs',
-          url: 'docs.example.com',
+          url: url.slice('https://'.length),
           icon: { source: 'auto' },
           iconBackground: { mode: 'color', color: '#123456' },
         },
@@ -289,7 +148,7 @@ describe('repository transactions', () => {
       expect.objectContaining({ id: 'research', groupId: 'work' }),
     );
     expect(persisted.spaces.normal.sites).toContainEqual(
-      expect.objectContaining({ id: 'docs', url: 'https://docs.example.com/' }),
+      expect.objectContaining({ id: 'docs', groupId: originalGroup, folderId: null, url }),
     );
     expect(rayStateSchema.safeParse(persisted).success).toBe(true);
     await reopened.close();
@@ -317,16 +176,29 @@ describe('repository transactions', () => {
 
     const reopened = createRepository(name);
     const persisted = await reopened.read();
-    expect(persisted.spaces.normal.sites).toHaveLength(2_000);
+    const sites = [...persisted.spaces.normal.sites].sort((a, b) => a.order - b.order);
+    expect(sites.map(({ id, url }) => [id, url])).toEqual(
+      Array.from({ length: 2_000 }, (_, index) => [
+        `site-${index}`,
+        `https://example.com/${index}`,
+      ]),
+    );
     expect(rayStateSchema.safeParse(persisted).success).toBe(true);
     await reopened.close();
   });
 });
 
 it('moves a selected batch atomically and preserves their relative order and URLs', () => {
-  const state = createInitialState();
-  state.spaces.normal.sites[0].folderId = null;
-  const original = structuredClone(state.spaces.normal.sites.slice(0, 2));
+  const state = createPopulatedState();
+  applyCommand(state, {
+    type: 'save-folder',
+    spaceId: 'normal',
+    id: 'target',
+    groupId: state.local.activeGroup.normal,
+    name: 'Target',
+  });
+  const before = structuredClone(state);
+  const original = before.spaces.normal.sites.slice(0, 2);
   const destination = state.spaces.normal.folders[0];
   expect(() =>
     applyCommand(state, {
@@ -337,7 +209,7 @@ it('moves a selected batch atomically and preserves their relative order and URL
       folderId: destination.id,
     }),
   ).toThrow('messages.theSiteDoesNotExist');
-  expect(state.spaces.normal.sites.slice(0, 2)).toEqual(original);
+  expect(state).toEqual(before);
   applyCommand(state, {
     type: 'move-sites',
     spaceId: 'normal',

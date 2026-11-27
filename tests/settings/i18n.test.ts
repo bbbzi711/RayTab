@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { globSync, readFileSync } from 'node:fs';
 import i18n from '@/locales';
 import { AppError, errorMessage, serializeError, storedErrorMessage } from '@/lib/errors';
 
@@ -18,18 +17,27 @@ function leaves(value: unknown, prefix = ''): string[] {
 
 describe('internationalization resources and business error boundaries', () => {
   it('maintains matching Chinese and English semantic resources', () => {
-    const root = resolve('src/locales/resources');
-    const pairs = [
-      ['zh-CN.json', 'en.json'],
-      ...readdirSync(root)
-        .filter((file) => file.endsWith('.zh-CN.json'))
-        .map((file) => [file, file.replace('.zh-CN.json', '.en.json')]),
-    ];
-    for (const [chinese, english] of pairs) {
-      const keys = (name: string) =>
-        [...new Set(leaves(JSON.parse(readFileSync(resolve(root, name), 'utf8'))))].sort();
-      expect(keys(english), english).toEqual(keys(chinese));
+    const keys = (language: string) =>
+      [...new Set(leaves(i18n.getResourceBundle(language, 'translation')))].sort();
+    expect(keys('en')).toEqual(keys('zh-CN'));
+  });
+  it('has Chinese and English resources for every static product translation key', () => {
+    const missing: string[] = [];
+    for (const path of globSync('src/**/*.{ts,tsx}')) {
+      const source = readFileSync(path, 'utf8');
+      for (const match of source.matchAll(
+        /['"]((?:messages|errors|navigation|settings|clock|onboarding|errorBoundary|popup|counts)\.[\w.]+)['"]/g,
+      )) {
+        if (match[1].endsWith('.')) continue;
+        for (const language of ['zh-CN', 'en'])
+          if (
+            !i18n.exists(match[1], { lng: language, fallbackLng: false, count: 1 }) &&
+            !i18n.exists(match[1], { lng: language, fallbackLng: false })
+          )
+            missing.push(`${language}: ${match[1]} (${path})`);
+      }
     }
+    expect(missing).toEqual([]);
   });
   it('translates a persisted dynamic failure again after changing language', async () => {
     const stored = serializeError(new AppError('errors.remoteStatus', { status: 503 }));

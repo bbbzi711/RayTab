@@ -1,3 +1,4 @@
+import { createPopulatedState } from '../helpers/sites';
 import { describe, expect, it } from 'vitest';
 import { vectorArtwork, vectorImage } from '../helpers/images';
 import {
@@ -59,16 +60,6 @@ describe('versioned backup', () => {
     expect(restored.resources.get('secret-icon')?.type).toBe('image/svg+xml');
   });
 
-  it('exports only the selected space', async () => {
-    const state = createInitialState();
-    const normal = await createBackup(state, new Map(), 'normal');
-    expect(normal.spaces.normal).toBeDefined();
-    expect(normal.spaces.private).toBeUndefined();
-    const privateOnly = await createBackup(state, new Map(), 'private');
-    expect(privateOnly.spaces.normal).toBeUndefined();
-    expect(privateOnly.spaces.private).toBeDefined();
-  });
-
   it('requires encryption when exporting a protected private space', async () => {
     const repo = createRepository(crypto.randomUUID());
     await repo.read();
@@ -88,6 +79,7 @@ describe('versioned backup', () => {
     const repo = createRepository(crypto.randomUUID());
     await repo.update(
       (state) => {
+        state.spaces.normal.sites = createPopulatedState().spaces.normal.sites;
         state.normalSettings.wallpaperId = 'shared-wallpaper';
         state.spaces.normal.sites[0].icon = {
           source: 'auto',
@@ -99,13 +91,20 @@ describe('versioned backup', () => {
         ['normal-icon', new Blob(['icon'])],
       ]),
     );
-    expect([...(await repo.snapshot('private')).resources.keys()]).toEqual(['shared-wallpaper']);
+    const privateSnapshot = await repo.snapshot('private');
+    expect([...privateSnapshot.resources.keys()]).toEqual(['shared-wallpaper']);
+    const privateBackup = await createBackup(
+      privateSnapshot.state,
+      privateSnapshot.resources,
+      'private',
+    );
+    expect(Object.keys(privateBackup.spaces)).toEqual(['private']);
     await repo.protectPrivate('vault-password');
     const normal = await repo.snapshot('normal');
     expect([...normal.resources.keys()].sort()).toEqual(['normal-icon', 'shared-wallpaper']);
     expect(
-      (await createBackup(normal.state, normal.resources, 'normal')).spaces.private,
-    ).toBeUndefined();
+      Object.keys((await createBackup(normal.state, normal.resources, 'normal')).spaces),
+    ).toEqual(['normal']);
     await expect(repo.snapshot('private')).rejects.toThrow(
       'messages.unlockThePrivateSpaceBeforeCreatingABackupThatIncludesIt',
     );
@@ -144,82 +143,67 @@ describe('versioned backup', () => {
     expect(state).toEqual(before);
   });
 
-  it.each(['auto', 'resource'] as const)(
-    'restores settings, navigation data, and %s image resources into an empty repository',
-    async (sourceKind) => {
-      const source = createRepository(crypto.randomUUID());
-      const initial = await source.read();
-      const groupId = initial.spaces.normal.groups[0].id;
-      await source.update(
-        (state) => {
-          applyCommand(state, {
-            type: 'save-site',
-            spaceId: 'normal',
-            id: 'resource-site',
-            groupId,
-            folderId: null,
-            site: {
-              title: 'Resource site',
-              url: 'https://resource.example',
-              iconBackground: { mode: 'color', color: '#123456' },
-              icon: { source: sourceKind, resourceId: 'resource-icon' },
-            },
-          });
-          applyCommand(state, {
-            type: 'settings',
-            spaceId: 'normal',
-            patch: { theme: 'dark', showClock: false },
-          });
-          applyCommand(state, {
-            type: 'save-folder',
-            spaceId: 'normal',
-            id: 'backup-folder',
-            groupId,
-            name: 'Saved links',
-          });
-          applyCommand(state, {
-            type: 'move-site',
-            spaceId: 'normal',
-            id: 'resource-site',
-            groupId,
-            folderId: 'backup-folder',
-          });
-        },
-        new Map([['resource-icon', new Blob(['icon bytes'], { type: 'image/webp' })]]),
-      );
+  it('restores folders, settings and all icon types with exactly their referenced image bytes', async () => {
+    const source = createRepository(crypto.randomUUID());
+    const name = crypto.randomUUID();
+    let destination = createRepository(name);
+    const sites = createPopulatedState().spaces.normal.sites;
+    sites[0].icon = { source: 'auto', resourceId: 'cached' };
+    sites[1].icon = { source: 'resource', resourceId: 'uploaded' };
+    sites[2].icon = { source: 'text', text: 'Ray中' };
+    const resources = new Map([
+      ['cached', new Blob(['cached bytes'], { type: 'image/png' })],
+      ['uploaded', new Blob(['uploaded bytes'], { type: 'image/webp' })],
+    ]);
+    try {
+      await source.update((state) => {
+        state.spaces.normal.sites = sites;
+        applyCommand(state, {
+          type: 'settings',
+          spaceId: 'normal',
+          patch: { theme: 'dark', showClock: false },
+        });
+        applyCommand(state, {
+          type: 'save-folder',
+          spaceId: 'normal',
+          id: 'backup-folder',
+          groupId: sites[0].groupId,
+          name: 'Saved links',
+        });
+        applyCommand(state, {
+          type: 'move-site',
+          spaceId: 'normal',
+          id: sites[0].id,
+          groupId: sites[0].groupId,
+          folderId: 'backup-folder',
+        });
+      }, resources);
       const snapshot = await source.snapshot();
-      const document = await createBackup(snapshot.state, snapshot.resources, 'all');
-      const destination = createRepository(crypto.randomUUID());
-      const restored = await restoreBackup(await destination.read(), document, 'replace');
-      await destination.restore(restored.state, restored.resources);
-
-      const reopened = await destination.read();
-      expect(reopened.spaces).toEqual(snapshot.state.spaces);
-      expect(reopened.normalSettings).toMatchObject({ theme: 'dark', showClock: false });
-      expect(reopened.spaces.normal.sites).toContainEqual(
-        expect.objectContaining({
-          id: 'resource-site',
-          icon: { source: sourceKind, resourceId: 'resource-icon' },
-        }),
+      const backup = await createBackup(snapshot.state, snapshot.resources, 'all');
+      const wire = JSON.stringify(encodeBackup(backup));
+      const restored = await restoreBackup(
+        await destination.read(),
+        await parseBackup(wire),
+        'replace',
       );
-      expect(await (await destination.resource('resource-icon'))?.text()).toBe('icon bytes');
+      await destination.restore(restored.state, restored.resources);
+      await destination.close();
+      destination = createRepository(name);
+      const reopened = await destination.snapshot();
+      expect(reopened.state.spaces).toEqual(snapshot.state.spaces);
+      expect(reopened.state.normalSettings).toEqual(snapshot.state.normalSettings);
+      expect([...restored.resources.keys()].sort()).toEqual(['cached', 'uploaded']);
+      expect([...reopened.resources.keys()].sort()).toEqual(['cached', 'uploaded']);
+      for (const [id, original] of resources) {
+        expect(reopened.resources.get(id)?.type).toBe(original.type);
+        expect(await reopened.resources.get(id)?.arrayBuffer()).toEqual(
+          await original.arrayBuffer(),
+        );
+      }
+    } finally {
       await source.close();
       await destination.close();
-    },
-  );
-
-  it('preserves text icons in a backup without adding image resources', async () => {
-    const state = createInitialState();
-    state.spaces.normal.sites[0].icon = { source: 'text', text: 'Ray中' };
-    const document = await createBackup(state, new Map(), 'normal');
-    expect(document.spaces.normal!.resources).toEqual([]);
-    const restored = await restoreBackup(
-      createInitialState(),
-      await parseBackup(document),
-      'replace',
-    );
-    expect(restored.state.spaces.normal.sites[0].icon).toEqual({ source: 'text', text: 'Ray中' });
-    expect(restored.resources.size).toBe(0);
+    }
   });
 
   it.each(['auto', 'resource'] as const)(
@@ -228,6 +212,7 @@ describe('versioned backup', () => {
       const repo = createRepository(crypto.randomUUID());
       const before = await repo.read();
       const invalid = structuredClone(before);
+      invalid.spaces.normal.sites = createPopulatedState().spaces.normal.sites;
       invalid.spaces.normal.sites[0].icon = {
         source,
         resourceId: 'missing-icon',
