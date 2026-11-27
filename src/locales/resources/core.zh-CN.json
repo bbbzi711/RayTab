@@ -21,16 +21,17 @@
     "sync": {
       "privateConflictRequiresChoice": "加密分组存在同步冲突，请选择要保留的版本。",
       "conflictChanged": "冲突已变化，请刷新后重试",
+      "confirmDiscardLegacyConflicts": "旧连接还有待处理的冲突。请先选择要保留的版本，或重新保存并确认放弃。",
       "invalidRemoteResponse": "同步服务返回的数据格式无效，请检查服务响应后重试。",
       "invalidConflict": "无法识别当前冲突数据，原数据未改变",
       "connectionSaveRollbackFailed": "同步配置保存失败，且未能恢复原会话密码。请重新保存连接配置后再同步。",
-      "unauthorized": "认证被拒绝（HTTP {{status}}，{{method}}）。请核对账号、密码或令牌；WebDAV 服务可能要求单独的应用密码。",
+      "unauthorized": "WebDAV 认证失败（HTTP {{status}}，{{method}}）。请核对用户名和密码。如果服务商要求应用密码，请使用应用密码。",
       "forbidden": "服务器禁止此操作（HTTP {{status}}，{{method}}）。请检查目标文件或文件夹权限、应用授权及服务限制。",
       "webdavUrlRequired": "WebDAV 服务器地址无效。请编辑连接并粘贴云盘提供的 HTTPS 地址；坚果云请使用 https://dav.jianguoyun.com/dav/。",
       "httpsRequired": "同步仅支持 HTTPS 地址，请编辑连接后重试。",
       "redirectBlocked": "同步服务要求跳转，已停止请求以保护凭据和备份。请编辑连接，填写服务提供的最终 HTTPS 地址。",
       "protectedGroupConflict": "加密分组有同步冲突，请选择要保留的版本。",
-      "resolveBeforeProtecting": "请先处理这些内容的同步冲突，再开启加密。"
+      "resolveBeforeProtecting": "请先到「同步备份」处理这些内容的本机副本或待处理冲突，再开启加密。"
     },
     "remoteStatus": "远端服务返回 {{status}}",
     "missingBackupResource": "备份需要的资源 {{id}} 不存在",

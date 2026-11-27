@@ -139,7 +139,7 @@ export function LocalWallpaperForm({
     >
       <SettingsFilePicker
         label={t('settings.localWallpaper')}
-        hint="PNG · JPG · WebP"
+        format="PNG · JPG · WebP"
         file={file}
         accept="image/png,image/jpeg,image/webp"
         registration={form.register('file')}
@@ -210,13 +210,10 @@ export function SearchEngineSettings({
     if (!id) editorHeading.current?.focus();
   };
   return (
-    <div className="grid min-w-0 gap-2">
-      <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-        {t('settings.chooseEngineOnHome')}
-      </p>
-      <div className="search-engine-list">
+    <div className="grid min-w-0 gap-3">
+      <ul className="search-engine-list divide-y divide-border">
         {settings.searchEngines.map((engine) => (
-          <div className="search-engine-row" key={engine.id}>
+          <li className="search-engine-row" key={engine.id}>
             <div className="search-engine-info">
               {getSearchEngineIcon(engine.id, engine.name)}
               <span className="search-engine-copy">
@@ -232,7 +229,6 @@ export function SearchEngineSettings({
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground"
               disabled={busy}
               aria-label={t('settings.editNamed', { name: engine.name })}
               title={t('settings.editNamed', { name: engine.name })}
@@ -244,7 +240,6 @@ export function SearchEngineSettings({
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="search-engine-delete text-muted-foreground"
               disabled={busy || settings.searchEngines.length === 1}
               aria-label={t('settings.deleteNamed', { name: engine.name })}
               title={t('settings.deleteNamed', { name: engine.name })}
@@ -287,7 +282,6 @@ export function SearchEngineSettings({
                       editorHeading.current?.focus();
                     }
                     removal.reset({ id: '' });
-                    toast.success(t('messages.deleted'));
                   } catch (reason) {
                     toast.error(errorMessage(reason));
                   }
@@ -296,10 +290,10 @@ export function SearchEngineSettings({
             >
               <Trash2 className="ui-icon-action" aria-hidden="true" />
             </Button>
-          </div>
+          </li>
         ))}
-      </div>
-      <div className="grid min-w-0 gap-3 border-t border-border py-3">
+      </ul>
+      <div className="grid min-w-0 gap-3 border-t border-border pt-4">
         <h4 ref={editorHeading} tabIndex={-1} className="text-sm font-semibold">
           {t(editingId ? 'settings.editSearchEngine' : 'settings.addSearchEngine')}
         </h4>
@@ -318,7 +312,6 @@ export function SearchEngineSettings({
               setEditingId(undefined);
               form.reset({ name: '', url: '' });
               editorHeading.current?.focus();
-              toast.success(t('settings.saved'));
             } catch (reason) {
               form.setError('root', { message: errorMessage(reason) });
             }
@@ -334,20 +327,23 @@ export function SearchEngineSettings({
             />
           </label>
           <FormError error={errors.name} />
-          <label>
-            {t('settings.engineUrl')}
-            <Input
-              {...form.register('url')}
-              placeholder="https://example.com/search?q=%s"
-              aria-invalid={Boolean(errors.url)}
-              disabled={busy}
-            />
-          </label>
-          <FormError error={errors.url} />
+          <div className="grid min-w-0 gap-1.5">
+            <label>
+              {t('settings.engineUrl')}
+              <Input
+                {...form.register('url')}
+                placeholder="https://example.com/search?q=%s"
+                aria-describedby="settings-engine-url-help"
+                aria-invalid={Boolean(errors.url)}
+                disabled={busy}
+              />
+            </label>
+            <FormError error={errors.url} />
+            <p id="settings-engine-url-help" className="text-xs leading-5 text-muted-foreground">
+              {t('settings.engineHelp')}
+            </p>
+          </div>
           <FormError error={errors.root} />
-          <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-            {t('settings.engineHelp')}
-          </p>
           <div className="settings-form-actions">
             <Button
               type="submit"

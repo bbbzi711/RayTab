@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createBackup, encodeBackup, parseBackup } from '../../src/features/backup/backup';
+import {
+  createBackup,
+  encodeBackup,
+  parseBackup,
+  privateBackupPayload,
+} from '../../src/features/backup/backup';
 import { createInitialState } from '../../src/storage/model';
-import { repository } from '../../src/storage/repository';
+import { IDBFactory } from 'fake-indexeddb';
+import { createPopulatedState } from '../helpers/sites';
+import { storageArea } from './browser-storage';
+
 import { createRepository } from '../../src/storage/database';
 import { applyCommand } from '../../src/storage/operations';
 import {
@@ -18,19 +26,12 @@ import { createTestLockManager } from '../helpers/locks';
 import { createSyncConflict } from '../../src/sync/core/merge';
 import { AppError } from '../../src/lib/errors';
 
-function storageArea(values: Record<string, unknown>) {
-  return {
-    async get(key: string) {
-      return { [key]: values[key] };
-    },
-    async set(entries: Record<string, unknown>) {
-      Object.assign(values, entries);
-    },
-    async remove(keys: string | string[]) {
-      for (const key of Array.isArray(keys) ? keys : [keys]) delete values[key];
-    },
-  };
-}
+let repository: ReturnType<typeof createRepository>;
+vi.mock('../../src/storage/repository', () => ({
+  get repository() {
+    return repository;
+  },
+}));
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -58,7 +59,8 @@ describe('sync engine', () => {
     vi.stubGlobal('browser', {
       storage: { local: storageArea(local), session: storageArea(session) },
     });
-    await repository.restore(createInitialState(), new Map());
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    repository = createRepository();
     await saveSyncConfig({
       connection: {
         type: 'webdav',
@@ -71,46 +73,311 @@ describe('sync engine', () => {
     });
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(async () => {
+    await repository.close();
+  });
 
-  it.each(['auto', 'push', 'pull'] as const)(
-    'excludes background sync, configuration changes and conflict choices during manual %s',
-    async (mode) => {
-      const remote = await createBackup(createInitialState(), new Map(), 'normal');
-      const started = deferred<void>();
-      const release = deferred<void>();
-      const fetchMock = vi.fn(async (_url: string, init: RequestInit = {}) => {
-        if (init.method !== 'PUT') {
-          started.resolve();
-          await release.promise;
-        }
-        return new Response(JSON.stringify(remote), { status: 200, headers: { etag: 'v1' } });
-      });
-      vi.stubGlobal('fetch', fetchMock);
-      const config = (await loadSyncConfig())!;
-      const status = { schemaVersion: 1, conflicts: [], lastSuccess: 'previous-success' };
-      local['raytab-sync-status'] = status;
-      const running = synchronize(mode);
-      await started.promise;
-      try {
-        await expect(synchronizeAutomatically()).rejects.toBeInstanceOf(SyncBusyError);
-        await expect(
-          saveSyncConfig({ ...config, privatePassword: 'changed' }),
-        ).rejects.toBeInstanceOf(SyncBusyError);
-        await expect(clearSyncConfig()).rejects.toBeInstanceOf(SyncBusyError);
-        await expect(resolveSyncConflict(placeholderConflict, 'local')).rejects.toBeInstanceOf(
-          SyncBusyError,
-        );
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        await expect(loadSyncConfig()).resolves.toEqual(config);
-        expect(local['raytab-sync-status']).toEqual(status);
-        expect(local['raytab-sync-baseline']).toBeUndefined();
-      } finally {
-        release.resolve();
-        await running;
+  function memoryWebDav() {
+    let content = '';
+    let version = 0;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      if (init?.method === 'PUT') {
+        if (content) expect(headers.get('If-Match')).toBe('"' + version + '"');
+        else expect(headers.get('If-None-Match')).toBe('*');
+        content = String(init.body);
+        version++;
+        return new Response(null, { headers: { ETag: '"' + version + '"' } });
       }
+      if (!content) return new Response(null, { status: 404 });
+      const etag = '"' + version + '"';
+      if (headers.get('If-None-Match') === etag) return new Response(null, { status: 304 });
+      return new Response(content, { headers: { ETag: etag } });
+    });
+    vi.stubGlobal('fetch', fetch);
+    return {
+      fetch,
+      get content() {
+        return content;
+      },
+      set content(value: string) {
+        content = value;
+        version++;
+      },
+      async editSpacing(value: number) {
+        const remote = await parseBackup(content);
+        remote.spaces.normal!.settings.iconSpacing = value;
+        content = JSON.stringify(encodeBackup(remote));
+        version++;
+      },
+    };
+  }
+
+  it('keeps successive local values of a setting independently across unchanged and forced syncs', async () => {
+    const server = memoryWebDav();
+    const setSpacing = (value: number) =>
+      repository.update((state) => {
+        state.normalSettings.iconSpacing = value;
+      });
+    await setSpacing(12);
+    await synchronize();
+    await setSpacing(18);
+    await server.editSpacing(24);
+    await synchronize();
+    const [first] = (await loadSyncStatus()).conflicts;
+    expect(first).toMatchObject({
+      id: 'settings',
+      field: 'iconSpacing',
+      local: 18,
+      remote: 24,
+      applied: 'remote',
+    });
+    const requests = server.fetch.mock.calls.length;
+    await synchronize();
+    expect(server.fetch).toHaveBeenCalledTimes(requests + 1);
+    expect(new Headers(server.fetch.mock.lastCall?.[1]?.headers).has('If-None-Match')).toBe(true);
+    await setSpacing(30);
+    await server.editSpacing(36);
+    await synchronize();
+    const copies = (await loadSyncStatus()).conflicts;
+    expect(copies).toHaveLength(2);
+    expect(copies[1].key).not.toEqual(first.key);
+    expect((await repository.read()).normalSettings.iconSpacing).toBe(36);
+    await synchronize('pull');
+    await synchronize('push');
+    expect((await loadSyncStatus()).conflicts).toEqual(copies);
+    await resolveSyncConflict(first, 'local');
+    expect((await repository.read()).normalSettings.iconSpacing).toBe(18);
+    await expect(resolveSyncConflict(first, 'local')).rejects.toThrow(
+      'errors.sync.conflictChanged',
+    );
+    await expect(clearSyncConfig({ discardCopyKeys: [first.key] })).rejects.toThrow(
+      'errors.sync.conflictChanged',
+    );
+    await resolveSyncConflict(copies[1], 'remote');
+    expect((await repository.read()).normalSettings.iconSpacing).toBe(18);
+    expect((await loadSyncStatus()).conflicts).toEqual([]);
+  });
+
+  it('keeps the local edit when browser storage cannot save a recoverable copy', async () => {
+    const server = memoryWebDav();
+    await repository.update((state) => {
+      state.normalSettings.iconSpacing = 12;
+    });
+    await synchronize();
+    await repository.update((state) => {
+      state.normalSettings.iconSpacing = 18;
+    });
+    await server.editSpacing(24);
+    const storage = browser.storage.local;
+    const set = storage.set.bind(storage);
+    const write = vi.spyOn(storage, 'set').mockImplementation(async (items) => {
+      const status = (items as { 'raytab-sync-status'?: { conflicts: unknown[] } })[
+        'raytab-sync-status'
+      ];
+      if (status?.conflicts.length) throw new Error('quota');
+      await set(items);
+    });
+    await expect(synchronize()).rejects.toThrow('quota');
+    expect((await repository.read()).normalSettings.iconSpacing).toBe(18);
+    write.mockRestore();
+    await synchronize();
+    expect((await repository.read()).normalSettings.iconSpacing).toBe(24);
+    expect((await loadSyncStatus()).conflicts).toMatchObject([{ local: 18, remote: 24 }]);
+  });
+
+  it('waits 24 hours after success, catches up once and still allows an immediate manual check', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 201, headers: { ETag: '"one"' } }))
+      .mockImplementation(async (_url, init) => {
+        expect(new Headers(init?.headers).get('If-None-Match')).toBe('"one"');
+        return new Response(null, { status: 304 });
+      });
+    vi.stubGlobal('fetch', fetch);
+    await synchronize();
+    const status = await loadSyncStatus();
+    expect(status.lastSuccess).toBeTruthy();
+    await synchronizeAutomatically();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    // This preference is local to this browser and does not change the backup.
+    await repository.update((state) => applyCommand(state, { type: 'complete-onboarding' }));
+    const revision = (await repository.read()).revision;
+    const overdue = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    local['raytab-sync-status'] = { ...status, lastSuccess: overdue };
+    await synchronizeAutomatically();
+    await synchronizeAutomatically();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect((await loadSyncStatus()).lastSuccess).not.toBe(overdue);
+    await synchronize();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect((await repository.read()).revision).toBe(revision);
+  });
+
+  it.each(['"one"', null])(
+    'does not upload an identical backup when the server returns its body with ETag %s',
+    async (etag) => {
+      const headers = new Headers();
+      if (etag) headers.set('ETag', etag);
+      let content: string | undefined;
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        if (init?.method === 'PUT') {
+          content = String(init.body);
+          return new Response(null, { status: 201, headers });
+        }
+        return new Response(content ?? null, { status: content ? 200 : 404, headers });
+      });
+      vi.stubGlobal('fetch', fetch);
+      await synchronize();
+      const revision = (await repository.read()).revision;
+      await synchronize();
+      expect(fetch.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual([
+        'GET',
+        'PUT',
+        'GET',
+      ]);
+      expect((await repository.read()).revision).toBe(revision);
     },
   );
+
+  it('upgrades an old matching baseline without uploading the backup again', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 201, headers: { ETag: '"one"' } }));
+    vi.stubGlobal('fetch', fetch);
+    await synchronize();
+    const baseline = local['raytab-sync-baseline'] as Record<string, unknown>;
+    delete baseline.verified;
+    const original = String(fetch.mock.calls[1][1]?.body);
+    fetch
+      .mockImplementationOnce(async (_url, init) => {
+        expect(new Headers(init?.headers).has('If-None-Match')).toBe(false);
+        return new Response(original, { headers: { ETag: '"one"' } });
+      })
+      .mockImplementationOnce(async (_url, init) => {
+        expect(new Headers(init?.headers).get('If-None-Match')).toBe('"one"');
+        return new Response(null, { status: 304 });
+      });
+    const revision = (await repository.read()).revision;
+    await synchronize();
+    await synchronize();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect((await repository.read()).revision).toBe(revision);
+  });
+
+  it('retains edits made while waiting for the unchanged remote response', async () => {
+    const checking = deferred<void>();
+    const done = deferred<void>();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 201, headers: { ETag: '"one"' } }))
+      .mockImplementationOnce(async (_url, init) => {
+        expect(new Headers(init?.headers).get('If-None-Match')).toBe('"one"');
+        checking.resolve();
+        await done.promise;
+        return new Response(null, { status: 304 });
+      });
+    vi.stubGlobal('fetch', fetch);
+    await synchronize();
+    const before = await loadSyncStatus();
+    const checkingSync = synchronize();
+    await checking.promise;
+    try {
+      await repository.update((state) => {
+        state.normalSettings.showClock = false;
+      });
+    } finally {
+      done.resolve();
+    }
+    await expect(checkingSync).rejects.toThrow('messages.localDataChangedDuringSyncTryAgain');
+    expect((await repository.read()).normalSettings.showClock).toBe(false);
+    expect((await loadSyncStatus()).lastSuccess).toBe(before.lastSuccess);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('shares the daily window between locked and unlocked sessions and still allows manual encrypted sync', async () => {
+    const config = (await loadSyncConfig())!;
+    await saveSyncConfig({ ...config, includePrivate: true, privatePassword: 'backup-passphrase' });
+    await repository.protectPrivate('vault-passphrase');
+    const server = memoryWebDav();
+    try {
+      await synchronizeAutomatically();
+      expect((await parseBackup(server.content)).spaces.private).toBeUndefined();
+      await repository.unlockPrivate('vault-passphrase');
+      const requestUnlockedPage = vi.fn(async () => true);
+      await synchronizeAutomatically({ requestUnlockedPage });
+      await synchronizeAutomatically({ afterUnlock: true });
+      expect(requestUnlockedPage).not.toHaveBeenCalled();
+      expect(server.fetch).toHaveBeenCalledTimes(2);
+      await synchronize();
+      expect((await parseBackup(server.content)).spaces.private?.protected).toBe(true);
+      const showClock = !(await repository.read()).normalSettings.showClock;
+      await repository.update((state) => {
+        state.privateSettingOverrides.showClock = showClock;
+      });
+      await repository.lockPrivate();
+      const requestsBeforeLockCheck = server.fetch.mock.calls.length;
+      local['raytab-sync-status'] = {
+        ...(await loadSyncStatus()),
+        lastSuccess: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+      };
+      await synchronizeAutomatically();
+      expect(server.fetch).toHaveBeenCalledTimes(requestsBeforeLockCheck + 1);
+      expect(new Headers(server.fetch.mock.lastCall?.[1]?.headers).get('If-None-Match')).toBe(
+        '"2"',
+      );
+      await repository.unlockPrivate('vault-passphrase');
+      await synchronize();
+      expect(server.fetch.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(3);
+      const privateData = await privateBackupPayload(
+        await parseBackup(server.content),
+        'backup-passphrase',
+      );
+      expect(privateData?.settings.showClock).toBe(showClock);
+    } finally {
+      await repository.removePrivatePassword('vault-passphrase');
+    }
+  });
+
+  it('excludes background sync, configuration changes and conflict choices during manual sync', async () => {
+    const remote = await createBackup(createInitialState(), new Map(), 'normal');
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit = {}) => {
+      if (init.method !== 'PUT') {
+        started.resolve();
+        await release.promise;
+      }
+      return new Response(JSON.stringify(remote), { status: 200, headers: { etag: 'v1' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const config = (await loadSyncConfig())!;
+    const status = { schemaVersion: 1, conflicts: [], lastSuccess: 'previous-success' };
+    local['raytab-sync-status'] = status;
+    const running = synchronize();
+    await started.promise;
+    try {
+      await expect(synchronizeAutomatically()).rejects.toBeInstanceOf(SyncBusyError);
+      await expect(
+        saveSyncConfig({ ...config, privatePassword: 'changed' }),
+      ).rejects.toBeInstanceOf(SyncBusyError);
+      await expect(clearSyncConfig()).rejects.toBeInstanceOf(SyncBusyError);
+      await expect(resolveSyncConflict(placeholderConflict, 'local')).rejects.toBeInstanceOf(
+        SyncBusyError,
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await expect(loadSyncConfig()).resolves.toEqual(config);
+      expect(local['raytab-sync-status']).toEqual(status);
+      expect(local['raytab-sync-baseline']).toBeUndefined();
+    } finally {
+      release.resolve();
+      await running;
+    }
+  });
 
   it('excludes manual sync while an automatic sync is running', async () => {
     const started = deferred<void>();
@@ -170,6 +437,7 @@ describe('sync engine', () => {
   });
 
   it('excludes synchronization and configuration changes until a remote conflict choice is saved', async () => {
+    await repository.restore(createPopulatedState(), new Map());
     const state = await repository.read();
     local['raytab-sync-status'] = {
       conflicts: [
@@ -208,12 +476,26 @@ describe('sync engine', () => {
     await expect(loadSyncConfig()).resolves.toBeUndefined();
   });
 
-  it('checks automatic retry eligibility without performing a remote request', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    local['raytab-sync-status'] = { conflicts: [], nextRetryAt: '2999-01-01T00:00:00Z' };
-    await expect(synchronizeAutomatically()).resolves.toBeUndefined();
-    expect(fetchMock).not.toHaveBeenCalled();
+  it('waits another day after an automatic failure and lets a manual sync recover immediately', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 201, headers: { ETag: '"one"' } }));
+    vi.stubGlobal('fetch', fetch);
+    const started = Date.now();
+    await expect(synchronizeAutomatically()).rejects.toThrow('errors.sync.forbidden');
+    const failed = await loadSyncStatus();
+    const retryAt = Date.parse(failed.nextRetryAt!);
+    expect(retryAt).toBeGreaterThanOrEqual(started + 86_400_000);
+    expect(retryAt).toBeLessThanOrEqual(Date.now() + 86_400_000);
+    await synchronizeAutomatically();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await synchronize();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    const recovered = await loadSyncStatus();
+    expect(recovered.lastSuccess).toBeTruthy();
+    expect(recovered.nextRetryAt).toBeUndefined();
   });
 
   it('fails explicitly without Web Locks and does not mutate saved data', async () => {
@@ -286,25 +568,15 @@ describe('sync engine', () => {
   });
 
   it('merges a new destination without treating records absent there as deletions from the old target', async () => {
-    let content = '';
-    const fetchMock = vi.fn(async (_url: string, init: RequestInit = {}) => {
-      if (init.method === 'PUT') {
-        content = String(init.body);
-        return new Response('', { status: 200, headers: { etag: 'v1' } });
-      }
-      return content
-        ? new Response(content, { status: 200, headers: { etag: 'v1' } })
-        : new Response('', { status: 404 });
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    await repository.restore(createPopulatedState(), new Map());
+    memoryWebDav();
     await synchronize();
     const before = await repository.read();
     const localOnlyId = before.spaces.normal.sites[0].id;
-    const nextRemote = createInitialState();
-    nextRemote.spaces.normal.sites = nextRemote.spaces.normal.sites.filter(
-      (site) => site.id !== localOnlyId,
+    const newTarget = memoryWebDav();
+    newTarget.content = JSON.stringify(
+      await createBackup(createInitialState(), new Map(), 'normal'),
     );
-    content = JSON.stringify(await createBackup(nextRemote, new Map(), 'normal'));
     const config = (await loadSyncConfig())!;
     await saveSyncConfig({
       ...config,
@@ -319,11 +591,11 @@ describe('sync engine', () => {
     expect((await repository.read()).spaces.normal.sites).toContainEqual(
       expect.objectContaining({ id: localOnlyId }),
     );
-    expect((await parseBackup(content)).spaces.normal!.data.sites).toContainEqual(
+    expect((await parseBackup(newTarget.content)).spaces.normal!.data.sites).toContainEqual(
       expect.objectContaining({ id: localOnlyId }),
     );
     expect((await loadSyncStatus()).conflicts).toEqual([]);
-    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('https://new-dav.test/other.json');
+    expect(newTarget.fetch.mock.calls.at(-1)?.[0]).toBe('https://new-dav.test/other.json');
   });
 
   it('preserves concurrent additions to a deleted group through sync and keeps the recovery notice', async () => {
@@ -337,19 +609,7 @@ describe('sync engine', () => {
     );
     const original = await repository.read();
     const deletedGroupId = original.spaces.normal.groups[0].id;
-    let content = '';
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_url: string, init: RequestInit = {}) => {
-        if (init.method === 'PUT') {
-          content = String(init.body);
-          return new Response('', { status: 200, headers: { etag: 'v1' } });
-        }
-        return content
-          ? new Response(content, { status: 200, headers: { etag: 'v1' } })
-          : new Response('', { status: 404 });
-      }),
-    );
+    const server = memoryWebDav();
     await synchronize();
     await repository.update((state) =>
       applyCommand(state, {
@@ -372,7 +632,7 @@ describe('sync engine', () => {
         iconBackground: { mode: 'auto' },
       },
     });
-    content = JSON.stringify(await createBackup(original, new Map(), 'normal'));
+    server.content = JSON.stringify(await createBackup(original, new Map(), 'normal'));
     await synchronize();
     const state = await repository.read();
     const recovery = (await loadSyncStatus()).recovery;
@@ -381,7 +641,7 @@ describe('sync engine', () => {
     expect(state.spaces.normal.sites).toContainEqual(
       expect.objectContaining({ id: 'remote-addition', groupId: recovery!.groupId }),
     );
-    expect((await parseBackup(content)).spaces.normal!.data.sites).toContainEqual(
+    expect((await parseBackup(server.content)).spaces.normal!.data.sites).toContainEqual(
       expect.objectContaining({ id: 'remote-addition' }),
     );
     await synchronize();
@@ -389,7 +649,7 @@ describe('sync engine', () => {
     expect((await repository.read()).spaces.normal).toEqual(state.spaces.normal);
   });
 
-  it('rejects scheduled protected-private sync and pauses an existing configuration without repeated failures', async () => {
+  it('delegates an overdue encrypted sync to an unlocked page while automatic sync is enabled', async () => {
     const config = (await loadSyncConfig())!;
     await saveSyncConfig({ ...config, includePrivate: true, privatePassword: 'sync-password' });
     await repository.protectPrivate('vault-password');
@@ -399,17 +659,11 @@ describe('sync engine', () => {
     try {
       await page.unlockPrivate('vault-password');
       expect((await page.read()).privateSecurity.locked).toBe(false);
-      await expect(
-        saveSyncConfig({ ...config, includePrivate: true, privatePassword: 'sync-password' }),
-      ).rejects.toThrow('messages.protectedPrivateAutomaticSyncUnavailable');
-      await expect(synchronizeAutomatically()).resolves.toBeUndefined();
-      await expect(loadSyncStatus()).resolves.toEqual({
-        schemaVersion: 1,
-        conflicts: [],
-        automaticPaused: 'protected-private',
-      });
+      expect((await repository.read()).privateSecurity.locked).toBe(true);
+      const requestUnlockedPage = vi.fn(async () => true);
       const writes = vi.spyOn(browser.storage.local, 'set');
-      await synchronizeAutomatically();
+      await synchronizeAutomatically({ requestUnlockedPage });
+      expect(requestUnlockedPage).toHaveBeenCalledOnce();
       expect(writes).not.toHaveBeenCalled();
       expect(fetchMock).not.toHaveBeenCalled();
       await saveSyncConfig({
@@ -418,7 +672,10 @@ describe('sync engine', () => {
         includePrivate: true,
         privatePassword: 'sync-password',
       });
-      expect((await loadSyncStatus()).automaticPaused).toBeUndefined();
+      await synchronizeAutomatically({ requestUnlockedPage });
+      expect(requestUnlockedPage).toHaveBeenCalledOnce();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect((await loadSyncStatus()).lastError).toBeUndefined();
     } finally {
       await page.removePrivatePassword('vault-password');
       await page.close();
@@ -426,7 +683,7 @@ describe('sync engine', () => {
   });
 
   it('pulls a remote snapshot into the local repository', async () => {
-    const remoteState = createInitialState();
+    const remoteState = createPopulatedState();
     remoteState.spaces.normal.sites[0].title = 'Remote title';
     remoteState.spaces.normal.sites[0].updatedAt++;
     const remote = await createBackup(remoteState, new Map(), 'normal');
@@ -453,7 +710,7 @@ describe('sync engine', () => {
       });
       const before = await repository.read();
       await repository.protectPrivate('local-vault-password');
-      const remoteState = createInitialState();
+      const remoteState = createPopulatedState();
       remoteState.privateSecurity = { protected: true, locked: false };
       const remoteGroup = remoteState.spaces.private.groups[0];
       remoteGroup.hidden = true;
@@ -489,6 +746,7 @@ describe('sync engine', () => {
   it.each(['pull', 'auto'] as const)(
     'preserves edits made while a %s request is in flight',
     async (mode) => {
+      await repository.restore(createPopulatedState(), new Map());
       const remote = await createBackup(createInitialState(), new Map(), 'normal');
       vi.stubGlobal(
         'fetch',
@@ -509,6 +767,7 @@ describe('sync engine', () => {
   );
 
   it('keeps a local edit made during upload and leaves the baseline unchanged', async () => {
+    await repository.restore(createPopulatedState(), new Map());
     const remote = await createBackup(createInitialState(), new Map(), 'normal');
     vi.stubGlobal(
       'fetch',
@@ -551,7 +810,6 @@ describe('sync engine', () => {
 
   it('reports an existing invalid connection without sending requests or changing saved data', async () => {
     const config = (await loadSyncConfig())!;
-    if (config.connection.type !== 'webdav') throw new Error('Expected WebDAV fixture');
     local['raytab-sync-config'] = {
       ...config,
       connection: { ...config.connection, url: 'https://dav.jianguoyun.com/tab' },
@@ -626,51 +884,9 @@ describe('sync engine', () => {
     expect(JSON.stringify(local['raytab-sync-status'])).not.toContain('fixture-private-token');
   });
 
-  it.each(['github', 'gitee'] as const)(
-    'records an invalid %s response without copying its token-bearing body',
-    async (type) => {
-      const connection = {
-        type,
-        owner: 'ray',
-        repo: 'tab',
-        path: 'data.json',
-        token: 'response-sensitive-token',
-      };
-      await saveSyncConfig({ ...(await loadSyncConfig())!, connection });
-      const before = await repository.read();
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValue(new Response(`${connection.token} is invalid JSON`, { status: 200 }));
-      vi.stubGlobal('fetch', fetchMock);
-      await expect(synchronize()).rejects.toMatchObject({
-        code: 'invalid',
-        translationKey: 'errors.sync.invalidRemoteResponse',
-      });
-      expect((await loadSyncStatus()).lastError).toEqual({
-        code: 'errors.sync.invalidRemoteResponse',
-        values: {},
-      });
-      expect(JSON.stringify(local['raytab-sync-status'])).not.toContain(connection.token);
-      expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
-      expect(local['raytab-sync-baseline']).toBeUndefined();
-      expect(await repository.read()).toEqual(before);
-    },
-  );
-
   it('merges independent offline edits and retains same-field conflicts', async () => {
-    let remoteContent = '';
-    let version = 0;
-    const fetchMock = vi.fn(async (_url: string, init: RequestInit = {}) => {
-      if (init.method === 'PUT') {
-        remoteContent = String(init.body);
-        version++;
-        return new Response('', { status: 200, headers: { etag: `v${version}` } });
-      }
-      return remoteContent
-        ? new Response(remoteContent, { status: 200, headers: { etag: `v${version}` } })
-        : new Response('', { status: 404 });
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    await repository.restore(createPopulatedState(), new Map());
+    const server = memoryWebDav();
     await synchronize('auto');
 
     const localBefore = await repository.read();
@@ -687,9 +903,9 @@ describe('sync engine', () => {
         site: { ...first, title: 'Local edit' },
       }),
     );
-    const remote = await parseBackup(remoteContent);
+    const remote = await parseBackup(server.content);
     remote.spaces.normal!.data.sites.find((site) => site.id === second.id)!.title = 'Remote edit';
-    remoteContent = JSON.stringify(encodeBackup(remote));
+    server.content = JSON.stringify(encodeBackup(remote));
 
     await synchronize('auto');
 
@@ -714,14 +930,14 @@ describe('sync engine', () => {
         site: { ...first, title: 'Second local edit' },
       }),
     );
-    const conflictingRemote = await parseBackup(remoteContent);
+    const conflictingRemote = await parseBackup(server.content);
     const remoteFirst = conflictingRemote.spaces.normal!.data.sites.find(
       (site: { id: string }) => site.id === first.id,
     )!;
     remoteFirst.title = 'Second remote edit';
     remoteFirst.updatedAt++;
     remoteFirst.changeId = 'remote-change';
-    remoteContent = JSON.stringify(encodeBackup(conflictingRemote));
+    server.content = JSON.stringify(encodeBackup(conflictingRemote));
 
     await synchronize('auto');
 
@@ -730,25 +946,17 @@ describe('sync engine', () => {
     );
     expect(
       (await repository.read()).spaces.normal.sites.find((site) => site.id === first.id)?.title,
+    ).toBe('Second remote edit');
+    const [copy] = (await loadSyncStatus()).conflicts;
+    await resolveSyncConflict(copy, 'local');
+    expect(
+      (await repository.read()).spaces.normal.sites.find((site) => site.id === first.id)?.title,
     ).toBe('Second local edit');
   });
 
   it('publishes local deletions and does not revive them on a fresh pull', async () => {
-    let remoteContent = '';
-    let version = 0;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_url: string, init: RequestInit = {}) => {
-        if (init.method === 'PUT') {
-          remoteContent = String(init.body);
-          version++;
-          return new Response('', { status: 200, headers: { etag: `v${version}` } });
-        }
-        return remoteContent
-          ? new Response(remoteContent, { status: 200, headers: { etag: `v${version}` } })
-          : new Response('', { status: 404 });
-      }),
-    );
+    await repository.restore(createPopulatedState(), new Map());
+    const server = memoryWebDav();
     await synchronize('auto');
     const deletedId = (await repository.read()).spaces.normal.sites[0].id;
     await repository.update((state) =>
@@ -756,7 +964,7 @@ describe('sync engine', () => {
     );
 
     await synchronize('auto');
-    const remote = await parseBackup(remoteContent);
+    const remote = await parseBackup(server.content);
     expect(remote.spaces.normal!.data.sites).not.toContainEqual(
       expect.objectContaining({ id: deletedId }),
     );
@@ -811,21 +1019,7 @@ describe('sync engine', () => {
       retryCount: 1,
     });
 
-    let remoteContent = '';
-    let version = 0;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_url: string, init: RequestInit = {}) => {
-        if (init.method === 'PUT') {
-          remoteContent = String(init.body);
-          version++;
-          return new Response('', { status: 200, headers: { etag: `v${version}` } });
-        }
-        return remoteContent
-          ? new Response(remoteContent, { status: 200, headers: { etag: `v${version}` } })
-          : new Response('', { status: 404 });
-      }),
-    );
+    const server = memoryWebDav();
     await saveSyncConfig({
       connection: {
         type: 'webdav',
@@ -838,12 +1032,19 @@ describe('sync engine', () => {
       automatic: false,
     });
     await synchronize('auto');
-    expect(remoteContent).not.toContain('private-sync.example');
+    expect(server.content).not.toContain('private-sync.example');
 
     await repository.changePrivatePassword('first-vault-password', 'second-vault-password');
     await repository.unlockPrivate('second-vault-password');
     await synchronize('auto');
-    expect(remoteContent).not.toContain('private-sync.example');
+    expect(server.content).not.toContain('private-sync.example');
+    const privateData = await privateBackupPayload(
+      await parseBackup(server.content),
+      'sync-encryption-password',
+    );
+    expect(privateData?.data.sites).toContainEqual(
+      expect.objectContaining({ id: 'private-sync-site', title: 'Private sync site' }),
+    );
     await expect(loadSyncStatus()).resolves.toMatchObject({ conflicts: [], retryCount: 0 });
     await repository.removePrivatePassword('second-vault-password');
   });

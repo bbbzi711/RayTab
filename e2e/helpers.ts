@@ -39,9 +39,8 @@ export async function encryptGroup(page: Page, name: string, password: string) {
   await actions.click();
   await expect(page.getByRole('menuitem', { name: '取消加密', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(
-    settings.getByText('加密分组已锁定。解锁后可以修改或移除共用密码。', { exact: true }),
-  ).toBeVisible();
+  await expect(settings.getByRole('button', { name: '解锁加密分组', exact: true })).toBeVisible();
+  await expect(settings.getByLabel('当前密码', { exact: true })).toHaveCount(0);
   await settings.getByRole('button', { name: '关闭', exact: true }).click();
 }
 
@@ -113,15 +112,16 @@ export async function noHorizontalOverflow(element: Locator) {
 
 /** Read the supported backup output, without depending on IndexedDB stores or records. */
 export async function exportNormalBackup(page: Page) {
-  const settings = await openSettings(page, '同步与备份');
-  await settings.getByRole('button', { name: '导出到本地', exact: true }).click();
-  const range = settings.getByRole('combobox', { name: '导出范围', exact: true });
-  if (await range.isVisible()) {
-    await range.click();
+  const settings = await openSettings(page, '同步备份');
+  let submit = settings.getByRole('button', { name: '导出', exact: true });
+  if ((await submit.getAttribute('aria-expanded')) !== null) {
+    await submit.click();
+    await settings.getByRole('combobox', { name: '导出范围', exact: true }).click();
     await page.getByRole('option', { name: '未加密分组', exact: true }).click();
+    submit = settings.getByRole('button', { name: '导出所选备份', exact: true });
   }
   const downloading = page.waitForEvent('download');
-  await settings.getByRole('button', { name: '导出所选备份', exact: true }).click();
+  await submit.click();
   const stream = await (await downloading).createReadStream();
   if (!stream) throw new Error('The backup download must be readable.');
   const chunks: Buffer[] = [];

@@ -1,7 +1,7 @@
-import { createInitialState } from '../../src/storage/model';
+import { openDB } from 'idb';
+import { createPopulatedState } from './sites';
 
-export function createLegacyV4State() {
-  const current = createInitialState();
+export function createLegacyV4State(current = createPopulatedState()) {
   const { iconRadius, ...normalSettings } = current.normalSettings;
   const space = (id: 'normal' | 'private') => ({
     ...current.spaces[id],
@@ -29,4 +29,13 @@ export function legacyNavigation(
   space: ReturnType<typeof createLegacyV4State>['spaces']['normal'],
 ) {
   return { ...space, sites: space.sites.map(({ color, iconId, ...site }) => site) };
+}
+
+export function openLegacyDatabase(name: string) {
+  return openDB(name, 3, {
+    upgrade(db) {
+      for (const store of ['state', 'resources', 'vault', 'wallpapers'])
+        db.createObjectStore(store);
+    },
+  });
 }

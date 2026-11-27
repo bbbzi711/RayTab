@@ -1,24 +1,4 @@
 import { SyncProviderError } from './types';
-import { z } from '@/lib/zod';
-
-export const gitFileResponseSchema = z.object({
-  type: z.string(),
-  content: z.string(),
-  sha: z.string().min(1),
-});
-export const gitWriteResponseSchema = z.object({ content: z.object({ sha: z.string().min(1) }) });
-
-export async function parseResponseJson<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
-  let value: unknown;
-  try {
-    value = await response.json();
-  } catch {
-    throw new SyncProviderError('errors.sync.invalidRemoteResponse', 'invalid');
-  }
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new SyncProviderError('errors.sync.invalidRemoteResponse', 'invalid');
-  return parsed.data;
-}
 
 export async function request(url: string, init: RequestInit) {
   if (new URL(url).protocol !== 'https:')
@@ -30,6 +10,11 @@ export async function request(url: string, init: RequestInit) {
     response = await fetch(url, { ...init, redirect: 'manual' });
   } catch {
     throw new SyncProviderError('messages.theConnectionFailedCheckTheAddressAndNetwork', 'network');
+  }
+  if (response.status === 304 && response.type !== 'opaqueredirect') {
+    if ((init.method ?? 'GET') === 'GET' && new Headers(init.headers).has('If-None-Match'))
+      return response;
+    throw new SyncProviderError('errors.sync.invalidRemoteResponse', 'invalid');
   }
   if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400))
     throw new SyncProviderError('errors.sync.redirectBlocked', 'invalid');
@@ -48,14 +33,4 @@ export async function request(url: string, init: RequestInit) {
   if (!response.ok)
     throw new SyncProviderError('errors.remoteStatus', 'network', { status: response.status });
   return response;
-}
-export function encodeBase64(value: string) {
-  const bytes = new TextEncoder().encode(value);
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-export function decodeBase64(value: string) {
-  const binary = atob(value.replace(/\s/g, ''));
-  return new TextDecoder().decode(Uint8Array.from(binary, (character) => character.charCodeAt(0)));
 }

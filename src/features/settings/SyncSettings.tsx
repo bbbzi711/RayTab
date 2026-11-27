@@ -6,18 +6,20 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Settings2 } from 'lucide-react';
 import { DataSettings } from './DataSettings';
+import { SyncConflictList, isEncryptedConflict } from './SyncConflictList';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import {
   clearSyncConfig,
   InvalidSyncConfigError,
-  loadSyncConfig,
+  loadSyncSetup,
   loadSyncStatus,
   resolveSyncConflict,
   saveSyncConfig,
   synchronize,
   syncTarget,
+  type SyncConfig,
   type SyncStatus,
 } from '@/sync/core/engine';
 import { SyncProviderError, type SyncConnection } from '@/sync/providers/types';
@@ -27,7 +29,6 @@ import { useRayTabStore } from '@/storage/store';
 import { errorMessage, storedErrorMessage } from '@/lib/errors';
 import {
   FormError,
-  SettingsSelect,
   SettingsSection,
   Toggle,
   useDraftStatus,
@@ -36,15 +37,9 @@ import {
 import './sync-settings.css';
 
 const emptyDraft = {
-  type: 'webdav' as const,
   url: '',
   username: '',
   password: '',
-  token: '',
-  owner: '',
-  repo: '',
-  path: 'raytab.json',
-  branch: '',
   automatic: true,
   includePrivate: false,
   privatePassword: '',
@@ -52,36 +47,18 @@ const emptyDraft = {
 export const createSyncDraftSchema = (privateLocked: boolean, privateProtected = privateLocked) =>
   z
     .object({
-      type: z.enum(['webdav', 'github', 'gitee']),
       url: z.string().trim(),
       username: z.string(),
       password: z.string(),
-      token: z.string(),
-      owner: z.string().trim(),
-      repo: z.string().trim(),
-      path: z.string().trim(),
-      branch: z.string().trim(),
       automatic: z.boolean(),
       includePrivate: z.boolean(),
       privatePassword: z.string(),
     })
     .superRefine((draft, ctx) => {
-      if (draft.type === 'webdav') {
-        try {
-          resolveWebDavFileUrl(draft.url);
-        } catch {
-          ctx.addIssue({ code: 'custom', path: ['url'], message: 'settings.syncInvalidUrl' });
-        }
-      } else {
-        if (![draft.owner, draft.repo].every((part) => /^[^/\s]+$/.test(part)))
-          ctx.addIssue({
-            code: 'custom',
-            path: ['repo'],
-            message: 'settings.syncInvalidRepository',
-          });
-        for (const key of ['token', 'path'] as const)
-          if (!draft[key])
-            ctx.addIssue({ code: 'custom', path: [key], message: 'settings.required' });
+      try {
+        resolveWebDavFileUrl(draft.url);
+      } catch {
+        ctx.addIssue({ code: 'custom', path: ['url'], message: 'settings.syncInvalidUrl' });
       }
       if (draft.includePrivate && privateProtected && privateLocked)
         ctx.addIssue({
@@ -97,45 +74,25 @@ export const createSyncDraftSchema = (privateLocked: boolean, privateProtected =
         });
     });
 type SyncDraft = z.infer<ReturnType<typeof createSyncDraftSchema>>;
-function draftFromConfig(config: Awaited<ReturnType<typeof loadSyncConfig>>): SyncDraft {
-  if (!config) return emptyDraft;
-  const common = {
-    ...emptyDraft,
-    type: config.connection.type,
+function draftFromConfig(config?: SyncConfig): SyncDraft {
+  if (!config) return { ...emptyDraft };
+  return {
+    url: config.connection.url,
+    username: config.connection.username,
+    password: config.connection.password,
     automatic: config.automatic,
     includePrivate: config.includePrivate,
     privatePassword: config.privatePassword ?? '',
   };
-  return config.connection.type === 'webdav'
-    ? {
-        ...common,
-        url: config.connection.url,
-        username: config.connection.username,
-        password: config.connection.password,
-      }
-    : {
-        ...common,
-        token: config.connection.token,
-        owner: config.connection.owner,
-        repo: config.connection.repo,
-        path: config.connection.path,
-        branch: config.connection.branch ?? '',
-      };
 }
 const actionSchema = z.object({
   operation: z.enum(['auto', 'push', 'pull', 'disconnect', 'resolve']),
   choice: z.enum(['local', 'remote']),
   conflict: z.custom<SyncConflict>().optional(),
 });
-
 export function SyncSettings({ report, localBusy }: { report: DraftReporter; localBusy: boolean }) {
   const { t, i18n } = useTranslation();
   const refresh = useRayTabStore((store) => store.refresh);
-  const groupIndex = useRayTabStore((store) => store.state?.encryptedGroupIndex);
-  const protectedGroupNames = useMemo(
-    () => new Map(groupIndex?.labels.map((group) => [group.id, group.name])),
-    [groupIndex],
-  );
   const locked = useRayTabStore((store) => store.state?.privateSecurity.locked);
   const protectedPrivate = useRayTabStore((store) => store.state?.privateSecurity.protected);
   const available =
@@ -143,7 +100,6 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
     Boolean(browser.storage?.local && browser.permissions?.request);
   const [confirm, confirmation] = useConfirm();
   const [connectionInfo, setConnectionInfo] = useState<{
-    provider: SyncDraft['type'];
     target: string;
     automatic: boolean;
     includePrivate: boolean;
@@ -151,11 +107,16 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
   } | null>(null);
   const connected = connectionInfo !== null;
   const [editing, setEditing] = useState(false);
-  const [repoSeparator, setRepoSeparator] = useState(false);
+  const [permissionUrl, setPermissionUrl] = useState<string>();
+  const [needsWebDavMigration, setNeedsWebDavMigration] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadFailure, setLoadFailure] = useState<'invalid' | 'unavailable'>();
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [status, setStatus] = useState<SyncStatus>({ schemaVersion: 1, conflicts: [] });
+  const [savedStatus, setStatus] = useState<SyncStatus>({ schemaVersion: 1, conflicts: [] });
+  const status: SyncStatus = needsWebDavMigration
+    ? { schemaVersion: 1, conflicts: savedStatus.conflicts }
+    : savedStatus;
+  const copyKeys = status.conflicts.filter((item) => item.applied).map((item) => item.key);
   const recoveryGroupName = useRayTabStore(
     (store) =>
       store.state?.spaces.normal.groups.find((group) => group.id === status.recovery?.groupId)
@@ -176,9 +137,9 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
   const { isDirty, isSubmitting, errors } = form.formState;
   const busy = isSubmitting || actions.formState.isSubmitting;
   const formDisabled = localBusy || busy || loading || !available || loadFailure === 'unavailable';
-  const provider = useWatch({ control: form.control, name: 'type' });
-  const [owner, repo] = useWatch({ control: form.control, name: ['owner', 'repo'] });
   const includePrivate = useWatch({ control: form.control, name: 'includePrivate' });
+  const url = useWatch({ control: form.control, name: 'url' });
+  const needsPermission = permissionUrl === url.trim();
   useDraftStatus('sync', isDirty, busy, report);
   const { reset, resetField } = form;
   useEffect(() => {
@@ -193,10 +154,14 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
     form.clearErrors('root');
     const reload = async () => {
       const version = ++loadVersion;
-      let config: Awaited<ReturnType<typeof loadSyncConfig>>;
+      let setup: Awaited<ReturnType<typeof loadSyncSetup>>;
       let nextStatus: SyncStatus;
       try {
-        [config, nextStatus] = await Promise.all([loadSyncConfig(), loadSyncStatus()]);
+        setup = await loadSyncSetup();
+        nextStatus =
+          setup.config || setup.needsWebDavMigration
+            ? await loadSyncStatus()
+            : { schemaVersion: 1, conflicts: [] };
       } catch (reason) {
         if (mounted && version === loadVersion) throw reason;
         return;
@@ -204,23 +169,16 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       if (!mounted || version !== loadVersion) return;
       setLoadFailure(undefined);
       setStatus(nextStatus);
+      setNeedsWebDavMigration(setup.needsWebDavMigration);
+      const { config } = setup;
       const values = draftFromConfig(config);
       if (useRayTabStore.getState().state?.privateSecurity.locked) values.privatePassword = '';
-      const previousProvider = form.getValues('type');
-      const previousToken = form.getValues('token');
       reset(values, { keepDirtyValues: true });
-      const selectedProvider = form.getValues('type');
-      // RHF merges dirty fields separately. Keep a token paired with the provider that supplied it.
-      if (selectedProvider !== previousProvider || selectedProvider !== values.type)
-        form.setValue('token', selectedProvider === values.type ? values.token : previousToken, {
-          shouldDirty: true,
-        });
       if (useRayTabStore.getState().state?.privateSecurity.locked)
         resetField('privatePassword', { defaultValue: '' });
       setConnectionInfo(
         config
           ? {
-              provider: config.connection.type,
               target: syncTarget(config.connection),
               automatic: config.automatic,
               includePrivate: config.includePrivate,
@@ -274,26 +232,16 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       reset(emptyDraft);
     };
   }, [available, reset, resetField, loadAttempt]);
-  const connectionFrom = (draft: SyncDraft): SyncConnection => {
-    if (draft.type === 'webdav')
-      return { type: 'webdav', url: draft.url, username: draft.username, password: draft.password };
-    return {
-      type: draft.type,
-      token: draft.token,
-      owner: draft.owner,
-      repo: draft.repo,
-      path: draft.path,
-      branch: draft.branch || undefined,
-    };
-  };
   const run = (
     operation: z.infer<typeof actionSchema>['operation'],
     conflict?: SyncConflict,
     choice: 'local' | 'remote' = 'local',
   ) => {
-    if (formDisabled || isDirty || !connectionInfo) return;
+    const resolveLocally =
+      needsWebDavMigration && operation === 'resolve' && conflict && !isEncryptedConflict(conflict);
+    if (formDisabled || (!resolveLocally && (isDirty || !connectionInfo))) return;
     const expected =
-      operation === 'push' || operation === 'pull'
+      connectionInfo && (operation === 'push' || operation === 'pull')
         ? { target: connectionInfo.target, includePrivate: connectionInfo.includePrivate }
         : undefined;
     actions.setValue('operation', operation);
@@ -308,13 +256,18 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       ) {
         const confirmed = await confirm({
           title: t('settings.syncConfirm.' + values.operation + '.title'),
-          description: t('settings.syncConfirm.' + values.operation + '.description', {
-            scope: t(
-              connectionInfo?.includePrivate
-                ? 'settings.syncFullScope'
-                : 'settings.syncPublicScope',
-            ),
-          }),
+          description: t(
+            values.operation === 'disconnect' && copyKeys.length
+              ? 'settings.disconnectWithCopies'
+              : 'settings.syncConfirm.' + values.operation + '.description',
+            {
+              scope: t(
+                connectionInfo?.includePrivate
+                  ? 'settings.syncFullScope'
+                  : 'settings.syncPublicScope',
+              ),
+            },
+          ),
           confirmText: t('settings.continue'),
           cancelText: t('settings.cancel'),
           variant: 'destructive',
@@ -323,7 +276,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       }
       try {
         if (values.operation === 'disconnect') {
-          await clearSyncConfig();
+          await clearSyncConfig({ discardCopyKeys: copyKeys });
           form.reset(emptyDraft);
           setEditing(false);
           setConnectionInfo(null);
@@ -341,17 +294,15 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
           await refresh();
           setStatus(await loadSyncStatus());
         }
-        toast.success(
-          t(
-            values.operation === 'disconnect'
-              ? 'settings.syncDisconnected'
-              : values.operation === 'pull'
-                ? 'settings.backupRestored'
-                : values.operation === 'push'
-                  ? 'settings.cloudReplaced'
-                  : 'settings.syncCompleted',
-          ),
-        );
+        if (values.operation === 'pull') toast.success(t('settings.backupRestored'));
+        else if (values.operation === 'push') toast.success(t('settings.cloudReplaced'));
+        else if (
+          values.operation === 'resolve' &&
+          values.conflict?.applied === 'remote' &&
+          values.choice === 'local'
+        )
+          toast.success(t('settings.restoredLocalVersion'));
+        else if (resolveLocally) toast.success(t('settings.legacyConflictResolved'));
       } catch (reason) {
         actions.setError('root', { message: errorMessage(reason) });
         toast.error(errorMessage(reason));
@@ -364,11 +315,11 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
     })();
   };
   const renderField = (
-    name: 'url' | 'username' | 'password' | 'token' | 'path' | 'branch',
+    name: 'url' | 'username' | 'password',
     type = 'text',
     placeholder?: string,
   ) => (
-    <div className={name === 'url' ? 'col-span-full' : undefined}>
+    <div className="min-w-0">
       <label>
         {t('settings.' + (name === 'url' ? 'serverAddress' : name))}
         <Input
@@ -397,35 +348,29 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
   const lastError = storedErrorMessage(status.lastError);
   const showLastError = lastError && lastError !== actionError?.message;
   return (
-    <div className="sync-settings grid min-w-0 gap-4">
+    <div className="grid min-w-0 gap-5">
       <SettingsSection>
         <fieldset disabled={localBusy} className="grid min-w-0 gap-2">
           <section className="grid min-w-0 gap-2" aria-label={t('settings.syncOverview.status')}>
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-1">
+            <div className="sync-overview min-h-11">
               <div className="min-w-0">
-                <h2 className="wrap-anywhere text-sm font-semibold">
-                  {connected
-                    ? t('settings.providerSync', {
-                        provider: { webdav: 'WebDAV', github: 'GitHub', gitee: 'Gitee' }[
-                          connectionInfo.provider
-                        ],
-                      })
-                    : t('settings.cloudSync')}
-                </h2>
-                <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-                  {!available
-                    ? t('settings.syncUnavailable')
-                    : loading
-                      ? t('settings.syncOverview.loading')
-                      : loadFailure
-                        ? t('settings.syncOverview.loadFailed')
-                        : !connected
-                          ? t('settings.syncOverview.notConfigured')
-                          : status.lastSuccess
-                            ? t('settings.lastSync', {
-                                date: new Date(status.lastSuccess).toLocaleString(i18n.language),
-                              })
-                            : t('settings.syncOverview.noSuccess')}
+                <h2 className="wrap-anywhere text-sm font-semibold">{t('settings.webDavSync')}</h2>
+                <p role="status" className="wrap-anywhere text-xs leading-5 text-muted-foreground">
+                  {!available ? (
+                    t('settings.syncUnavailable')
+                  ) : loading ? (
+                    t('settings.syncOverview.loading')
+                  ) : loadFailure ? (
+                    t('settings.syncOverview.loadFailed')
+                  ) : !connected ? (
+                    <span className="sr-only">{t('settings.syncOverview.notConfigured')}</span>
+                  ) : status.lastSuccess ? (
+                    t('settings.lastSync', {
+                      date: new Date(status.lastSuccess).toLocaleString(i18n.language),
+                    })
+                  ) : (
+                    t('settings.syncOverview.noSuccess')
+                  )}
                 </p>
               </div>
               {available && (
@@ -455,10 +400,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                     )}
                     title={connected ? t('settings.manageConnection') : undefined}
                     disabled={formDisabled || isDirty}
-                    onClick={() => {
-                      setEditing(!editing);
-                      setRepoSeparator(false);
-                    }}
+                    onClick={() => setEditing(!editing)}
                   >
                     {connected ? (
                       <Settings2 aria-hidden="true" />
@@ -479,7 +421,12 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                 </div>
               )}
             </div>
-            {encryptedSyncHint && (
+            {needsWebDavMigration && (
+              <p role="status" className="wrap-anywhere text-xs leading-5 text-muted-foreground">
+                {t('settings.webDavMigration')}
+              </p>
+            )}
+            {encryptedSyncHint && !(editing && locked) && (
               <p role="status" className="wrap-anywhere text-xs text-muted-foreground">
                 {t(encryptedSyncHint)}
               </p>
@@ -493,7 +440,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                 })}
               </p>
             )}
-            {isDirty && (
+            {connected && isDirty && (
               <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
                 {t('settings.syncDirtyHelp')}
               </p>
@@ -520,7 +467,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
           <div
             id="sync-connection-editor"
             hidden={!editing}
-            className="border-t border-border pt-2"
+            className="border-t border-border pt-4"
           >
             <form
               aria-label={t('settings.sections.connection')}
@@ -531,19 +478,53 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                   event.preventDefault();
                   return;
                 }
+                // Firefox requires permissions.request to run in the submit gesture, before RHF awaits validation.
+                const checked = needsPermission && syncDraftSchema.safeParse(form.getValues());
+                const requested =
+                  checked && checked.success && checked.data.url === permissionUrl
+                    ? browser.permissions.request({
+                        origins: [new URL(checked.data.url).origin + '/*'],
+                      })
+                    : undefined;
                 void form.handleSubmit(async (draft) => {
                   form.clearErrors('root');
                   try {
-                    const origin =
-                      draft.type === 'webdav'
-                        ? new URL(draft.url).origin + '/*'
-                        : draft.type === 'github'
-                          ? 'https://api.github.com/*'
-                          : 'https://gitee.com/*';
-                    if (!(await browser.permissions.request({ origins: [origin] }))) {
-                      form.setError('root', { message: t('settings.syncPermission') });
+                    const origins = [new URL(draft.url).origin + '/*'];
+                    if (!(await (requested ?? browser.permissions.contains({ origins })))) {
+                      setPermissionUrl(draft.url);
+                      form.setError('root', { message: 'settings.syncPermission' });
                       return;
                     }
+                    setPermissionUrl(undefined);
+                    const connection: SyncConnection = {
+                      type: 'webdav',
+                      url: draft.url,
+                      username: draft.username,
+                      password: draft.password,
+                    };
+                    const discardLegacyConflicts =
+                      needsWebDavMigration && status.conflicts.length > 0;
+                    const discardCopies =
+                      copyKeys.length > 0 && syncTarget(connection) !== connectionInfo?.target;
+                    if (
+                      (discardLegacyConflicts || discardCopies) &&
+                      !(await confirm({
+                        title: t(
+                          discardLegacyConflicts
+                            ? 'settings.discardLegacyConflictsTitle'
+                            : 'settings.changeConnectionTitle',
+                        ),
+                        description: t(
+                          discardLegacyConflicts
+                            ? 'settings.discardLegacyConflictsHelp'
+                            : 'settings.changeConnectionWithCopies',
+                        ),
+                        confirmText: t('settings.discardLegacyConflicts'),
+                        cancelText: t('settings.cancel'),
+                        variant: 'destructive',
+                      }))
+                    )
+                      return;
                     if (
                       draft.includePrivate &&
                       useRayTabStore.getState().state?.privateSecurity.locked
@@ -551,13 +532,15 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                       form.setError('root', { message: 'settings.unlockPrivateForSync' });
                       return;
                     }
-                    const connection = connectionFrom(draft);
-                    await saveSyncConfig({
-                      connection,
-                      automatic: draft.automatic,
-                      includePrivate: draft.includePrivate,
-                      privatePassword: draft.includePrivate ? draft.privatePassword : undefined,
-                    });
+                    await saveSyncConfig(
+                      {
+                        connection,
+                        automatic: draft.automatic,
+                        includePrivate: draft.includePrivate,
+                        privatePassword: draft.includePrivate ? draft.privatePassword : undefined,
+                      },
+                      { discardLegacyConflicts, discardCopyKeys: copyKeys },
+                    );
                     form.reset({
                       ...draft,
                       privatePassword:
@@ -567,15 +550,13 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                           : '',
                     });
                     setConnectionInfo({
-                      provider: draft.type,
                       target: syncTarget(connection),
                       automatic: draft.automatic,
                       includePrivate: draft.includePrivate,
                       hasSyncPassword: draft.includePrivate && Boolean(draft.privatePassword),
                     });
-                    setRepoSeparator(false);
+                    setNeedsWebDavMigration(false);
                     setEditing(false);
-                    toast.success(t('settings.connectionSaved'));
                   } catch (reason) {
                     form.setError('root', { message: errorMessage(reason) });
                   }
@@ -583,67 +564,11 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
               }}
             >
               <fieldset disabled={formDisabled}>
-                <Controller
-                  control={form.control}
-                  name="type"
-                  render={({ field }) => (
-                    <SettingsSelect
-                      triggerClassName="sync-provider-select"
-                      label={t('settings.provider')}
-                      value={field.value}
-                      options={[
-                        ['webdav', 'WebDAV'],
-                        ['github', 'GitHub'],
-                        ['gitee', 'Gitee'],
-                      ]}
-                      onChange={(value) => {
-                        if (value !== field.value)
-                          form.setValue('token', '', { shouldDirty: true });
-                        field.onChange(value);
-                      }}
-                      disabled={formDisabled}
-                    />
-                  )}
-                />
-                {provider === 'webdav' ? (
-                  <div className="sync-columns">
-                    {renderField('url', 'url', 'https://dav.jianguoyun.com/dav/')}
-                    {renderField('username')}
-                    {renderField('password', 'password')}
-                  </div>
-                ) : (
-                  <div className="sync-columns">
-                    <Controller
-                      control={form.control}
-                      name="repo"
-                      render={({ field }) => (
-                        <div>
-                          <label>
-                            {t('settings.repo')}
-                            <Input
-                              ref={field.ref}
-                              name={field.name}
-                              onBlur={field.onBlur}
-                              value={owner + (repo || repoSeparator ? '/' + repo : '')}
-                              onChange={(event) => {
-                                const [nextOwner, ...name] = event.target.value.split('/');
-                                setRepoSeparator(name.length > 0);
-                                form.setValue('owner', nextOwner, { shouldDirty: true });
-                                field.onChange(name.join('/'));
-                              }}
-                              placeholder="owner/repo"
-                              aria-invalid={Boolean(errors.repo)}
-                            />
-                          </label>
-                          <FormError error={errors.repo} />
-                        </div>
-                      )}
-                    />
-                    {renderField('token', 'password')}
-                    {renderField('path', 'text', emptyDraft.path)}
-                    {renderField('branch', 'text', t('settings.defaultBranch'))}
-                  </div>
-                )}
+                {renderField('url', 'url', 'https://dav.jianguoyun.com/dav/')}
+                <div className="sync-columns">
+                  {renderField('username')}
+                  {renderField('password', 'password')}
+                </div>
                 <div className="grid min-w-0 border-y border-border py-1">
                   <Controller
                     control={form.control}
@@ -669,13 +594,13 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                       />
                     )}
                   />
-                  {locked && (
+                  {locked && !errors.privatePassword && (
                     <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
                       {t('settings.unlockPrivateForSync')}
                     </p>
                   )}
                   {includePrivate && (
-                    <div>
+                    <div className="min-w-0 pb-2">
                       <label>
                         {t('settings.privateSyncPassword')}
                         <Input
@@ -690,38 +615,46 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                     </div>
                   )}
                 </div>
-                <a
-                  href="https://github.com/bbbzi711/RayTab/blob/main/PRIVACY.md"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="justify-self-start text-xs leading-5 text-muted-foreground underline underline-offset-4"
-                >
-                  {t('settings.privacyPolicy')}
-                </a>
                 <FormError error={errors.root} />
-                <div className="settings-form-actions">
-                  <Button
-                    type="submit"
-                    size="form-action"
-                    disabled={formDisabled || (locked && includePrivate)}
+                <div className="sync-overview">
+                  <a
+                    href="https://github.com/bbbzi711/RayTab/blob/main/PRIVACY.md"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs leading-5 text-muted-foreground underline underline-offset-4"
                   >
-                    {t(isSubmitting ? 'settings.saving' : 'settings.saveConnection')}
-                  </Button>
-                  {!loadFailure && (
+                    {t('settings.privacyPolicy')}
+                  </a>
+                  <div className="settings-form-actions">
+                    {!loadFailure && (
+                      <Button
+                        type="button"
+                        size="form-action"
+                        variant="ghost"
+                        disabled={formDisabled}
+                        onClick={() => {
+                          form.reset();
+                          setPermissionUrl(undefined);
+                          setEditing(false);
+                        }}
+                      >
+                        {t('settings.cancel')}
+                      </Button>
+                    )}
                     <Button
-                      type="button"
+                      type="submit"
                       size="form-action"
-                      variant="ghost"
-                      disabled={formDisabled}
-                      onClick={() => {
-                        form.reset();
-                        setEditing(false);
-                        setRepoSeparator(false);
-                      }}
+                      disabled={formDisabled || (locked && includePrivate)}
                     >
-                      {t('settings.cancel')}
+                      {t(
+                        isSubmitting
+                          ? 'settings.saving'
+                          : needsPermission
+                            ? 'settings.authorizeAndSave'
+                            : 'settings.saveConnection',
+                      )}
                     </Button>
-                  )}
+                  </div>
                 </div>
               </fieldset>
             </form>
@@ -751,68 +684,14 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
         </fieldset>
       </SettingsSection>
       {status.conflicts.length > 0 && (
-        <SettingsSection title={t('settings.conflicts')}>
-          <div className="sync-conflicts">
-            {status.conflicts.map((conflict, index) => (
-              <div className="sync-conflict" key={conflict.key}>
-                <strong>{t('settings.conflictNumber', { number: index + 1 })}</strong>
-                {conflict.field === 'protected-group' ||
-                conflict.field === 'protected-settings' ||
-                conflict.id === 'private-space' ? (
-                  <p className="wrap-anywhere text-xs text-muted-foreground">
-                    {conflict.id === 'private-space'
-                      ? t('settings.legacySyncConflict')
-                      : conflict.field === 'protected-group'
-                        ? t('settings.protectedGroupConflict', {
-                            name:
-                              protectedGroupNames.get(conflict.id) ?? t('settings.privateSpace'),
-                          })
-                        : t('settings.privateSyncConflictHelp')}
-                  </p>
-                ) : (
-                  <>
-                    <small>{t('settings.localValue', { value: summarize(conflict.local) })}</small>
-                    <small>
-                      {t('settings.remoteValue', { value: summarize(conflict.remote) })}
-                    </small>
-                  </>
-                )}
-                {conflict.id === 'private-space' ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy || localBusy || isDirty}
-                    onClick={() => run('auto')}
-                  >
-                    {t('settings.syncNow')}
-                  </Button>
-                ) : (
-                  <div className="settings-form-actions">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || localBusy || isDirty}
-                      onClick={() => run('resolve', conflict, 'local')}
-                    >
-                      {t('settings.keepLocal')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || localBusy || isDirty}
-                      onClick={() => run('resolve', conflict, 'remote')}
-                    >
-                      {t('settings.useRemote')}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </SettingsSection>
+        <SyncConflictList
+          conflicts={status.conflicts}
+          disabled={formDisabled || (isDirty && !needsWebDavMigration)}
+          needsMigration={needsWebDavMigration}
+          privateRestoreUnavailable={locked || !connectionInfo?.hasSyncPassword}
+          onResolve={(conflict, choice) => run('resolve', conflict, choice)}
+          onSync={() => run('auto')}
+        />
       )}
       <fieldset className="min-w-0" disabled={busy || localBusy}>
         <DataSettings
@@ -821,10 +700,9 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
           cloudRestore={{
             available: connected && !loading && !isDirty && !loadFailure,
             run: () => run('pull'),
-            hint: !connected
-              ? t('settings.connectToRestore')
-              : isDirty
-                ? t('settings.syncDirtyHelp')
+            hint:
+              !connected && available && !loading && !loadFailure
+                ? t('settings.connectToRestore')
                 : undefined,
           }}
         />
@@ -832,8 +710,4 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       {confirmation}
     </div>
   );
-}
-function summarize(value: unknown) {
-  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
-  return text.length > 100 ? text.slice(0, 97) + '…' : text;
 }

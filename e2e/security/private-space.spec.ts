@@ -4,15 +4,11 @@ test('私密空间重载立即锁定并清除编辑草稿与普通缓存中的�
   const group = '安全验收加密组';
   await addGroup(newTab, group);
   await encryptGroup(newTab, group, 'vault-e2e-only');
-  const settings = await openSettings(newTab, '通用');
-  await settings.getByRole('tab', { name: '云端同步', exact: true }).click();
-  await expect(settings.getByRole('switch', { name: '同步私密空间', exact: true })).toBeDisabled();
-  await expect(
-    settings.getByRole('switch', { name: '同步私密空间', exact: true }),
-  ).not.toBeChecked();
-  await expect(
-    settings.getByText('请先解锁私密空间，再修改或保存包含私密空间的同步配置。', { exact: true }),
-  ).toBeVisible();
+  const settings = await openSettings(newTab, '同步备份');
+  await settings.getByRole('button', { name: '连接云端', exact: true }).click();
+  const includeEncrypted = settings.getByRole('switch', { name: '包含加密分组', exact: true });
+  await expect(includeEncrypted).toBeDisabled();
+  await expect(includeEncrypted).not.toBeChecked();
   await settings.getByRole('button', { name: '关闭', exact: true }).click();
   await unlockGroup(newTab, group, 'vault-e2e-only');
   await addSite(newTab, '私密验收网站', 'https://private.e2e.example.test');
@@ -30,6 +26,8 @@ test('私密空间重载立即锁定并清除编辑草稿与普通缓存中的�
     .getByLabel('名称', { exact: true })
     .fill('私密未保存草稿');
   await newTab.reload();
+  const encryptedGroup = newTab.getByRole('button', { name: group, exact: true });
+  await expect(encryptedGroup).toBeVisible();
   await expect(site).not.toBeVisible();
   expect(await newTab.evaluate(() => document.body.innerHTML)).not.toContain('私密未保存草稿');
   const cache = await newTab.evaluate(() =>
@@ -39,9 +37,16 @@ test('私密空间重载立即锁定并清除编辑草稿与普通缓存中的�
   );
   expect(cache).not.toContain('private.e2e.example.test');
   expect(cache).not.toContain('私密验收网站');
-  await newTab.getByRole('button', { name: group, exact: true }).click();
-  await expect(newTab.getByLabel('输入私密分组密码', { exact: true })).toHaveValue('');
-  await newTab.getByLabel('输入私密分组密码', { exact: true }).fill('wrong-password');
-  await newTab.getByRole('dialog').getByRole('button', { name: '解锁', exact: true }).click();
-  await expect(newTab.getByRole('alert').filter({ hasText: /密码错误/ })).toBeVisible();
+  await encryptedGroup.click();
+  const dialog = newTab.getByRole('dialog', { name: '解锁加密分组', exact: true });
+  const password = dialog.getByLabel('输入分组密码', { exact: true });
+  await expect(password).toHaveValue('');
+  await password.fill('wrong-password');
+  await dialog.getByRole('button', { name: '解锁', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('密码错误');
+  await expect(site).not.toBeVisible();
+  await password.fill('vault-e2e-only');
+  await dialog.getByRole('button', { name: '解锁', exact: true }).click();
+  await expect(site).toBeVisible();
+  await expect(newTab.getByRole('dialog', { name: '编辑网站', exact: true })).not.toBeVisible();
 });

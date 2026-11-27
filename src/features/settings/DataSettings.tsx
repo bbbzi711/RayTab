@@ -125,8 +125,8 @@ export function DataSettings({
   const [showLocalRestore, setShowLocalRestore] = useState(false);
   return (
     <SettingsSection>
-      <div className="data-settings min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+      <div className="min-w-0">
+        <div className="sync-overview min-h-11">
           <h3 className="min-w-0 text-sm font-semibold">{t('settings.backupActionsTitle')}</h3>
           <div className="settings-form-actions">
             <Button
@@ -157,38 +157,51 @@ export function DataSettings({
         <div id="backup-task-export" hidden={task !== 'export'}>
           <BackupExport formId={exportFormId} report={report} />
         </div>
-        <div id="backup-task-restore" className="pt-3" hidden={task !== 'restore'}>
-          <fieldset className="min-w-0" disabled={disabled}>
-            <legend className="mb-2 text-sm">{t('settings.restoreSource')}</legend>
-            <div className="settings-form-actions">
-              <Button
-                type="button"
-                size="form-action"
-                variant={showLocalRestore ? 'secondary' : 'outline'}
-                aria-expanded={showLocalRestore}
-                aria-controls="backup-local-restore"
-                onClick={() => setShowLocalRestore(!showLocalRestore)}
-              >
-                {t('settings.localFile')}
-              </Button>
-              <Button
-                type="button"
-                size="form-action"
-                variant="outline"
-                disabled={!cloudRestore.available}
-                onClick={() => {
-                  setShowLocalRestore(false);
-                  cloudRestore.run();
-                }}
-              >
-                {t('settings.cloudBackup')}
-              </Button>
+        <div
+          id="backup-task-restore"
+          className="mt-3 border-t border-border pt-4"
+          hidden={task !== 'restore'}
+        >
+          <fieldset className="min-w-0" disabled={disabled} aria-labelledby="backup-source-label">
+            <div className="sync-overview">
+              <span id="backup-source-label" className="text-sm">
+                {t('settings.restoreSource')}
+              </span>
+              <div className="settings-form-actions">
+                <Button
+                  type="button"
+                  size="form-action"
+                  variant={showLocalRestore ? 'secondary' : 'outline'}
+                  aria-expanded={showLocalRestore}
+                  aria-controls="backup-local-restore"
+                  onClick={() => setShowLocalRestore(!showLocalRestore)}
+                >
+                  {t('settings.localFile')}
+                </Button>
+                <Button
+                  type="button"
+                  size="form-action"
+                  variant="outline"
+                  disabled={!cloudRestore.available}
+                  aria-describedby={
+                    !showLocalRestore && cloudRestore.hint ? 'backup-cloud-hint' : undefined
+                  }
+                  onClick={() => {
+                    setShowLocalRestore(false);
+                    cloudRestore.run();
+                  }}
+                >
+                  {t('settings.cloudBackup')}
+                </Button>
+              </div>
             </div>
-            {cloudRestore.hint && (
-              <p className="mt-2 text-xs text-muted-foreground">{cloudRestore.hint}</p>
+            {!showLocalRestore && cloudRestore.hint && (
+              <p id="backup-cloud-hint" className="mt-2 text-xs leading-5 text-muted-foreground">
+                {cloudRestore.hint}
+              </p>
             )}
           </fieldset>
-          <div id="backup-local-restore" hidden={!showLocalRestore} className="pt-3">
+          <div id="backup-local-restore" hidden={!showLocalRestore} className="pt-4">
             <BackupRestore report={report} />
           </div>
         </div>
@@ -276,7 +289,6 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
     <form className="settings-form grid min-w-0 gap-3.5 text-sm" noValidate onSubmit={submit}>
       <SettingsFilePicker
         label={t('settings.bookmarkFile')}
-        hint={t('settings.dataTasks.bookmarkFileHint')}
         file={file}
         accept="text/html,.html"
         registration={form.register('file', {
@@ -286,10 +298,10 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
         invalid={Boolean(errors.file)}
       />
       <FormError error={errors.file} />
-      <div className="data-form-actions">
+      <div className="settings-form-actions">
         <Button
           type="submit"
-          size="sm"
+          size="form-action"
           disabled={isSubmitting}
           onClick={() => {
             form.setValue('source', 'file');
@@ -301,7 +313,7 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
         <Button
           type="submit"
           variant="outline"
-          size="sm"
+          size="form-action"
           disabled={isSubmitting || typeof browser === 'undefined' || !browser.permissions?.request}
           onClick={() => {
             form.setValue('source', 'browser');
@@ -319,7 +331,6 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
               name="organizeMode"
               render={({ field }) => (
                 <SettingsSelect
-                  triggerClassName="w-full max-w-full"
                   label={t('settings.organize')}
                   value={field.value}
                   options={[
@@ -336,7 +347,6 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
               name="duplicateMode"
               render={({ field }) => (
                 <SettingsSelect
-                  triggerClassName="w-full max-w-full"
                   label={t('settings.duplicates')}
                   value={field.value}
                   options={[
@@ -353,7 +363,6 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
               name="groupId"
               render={({ field }) => (
                 <SettingsSelect
-                  triggerClassName="w-full max-w-full"
                   label={t('settings.targetGroup')}
                   value={field.value}
                   options={groups.map((group) => [group.id, group.name])}
@@ -386,10 +395,10 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
               </p>
             )}
           </div>
-          <div className="data-form-actions data-preview-actions">
+          <div className="settings-form-actions border-t border-border pt-3">
             <Button
               type="submit"
-              size="sm"
+              size="form-action"
               disabled={isSubmitting || !target || !candidates.length}
               onClick={() => form.setValue('action', 'import')}
             >
@@ -431,7 +440,7 @@ function BackupExport({ formId, report }: { formId: string; report: DraftReporte
   return (
     <form
       id={formId}
-      className="settings-form grid min-w-0 gap-3.5 text-sm not-empty:pt-3"
+      className="settings-form grid min-w-0 gap-3.5 text-sm not-empty:mt-3 not-empty:border-t not-empty:border-border not-empty:pt-4"
       noValidate
       onSubmit={form.handleSubmit(async (values) => {
         const isCurrent = operationBoundary();
@@ -458,7 +467,6 @@ function BackupExport({ formId, report }: { formId: string; report: DraftReporte
             JSON.stringify(encodeBackup(backup), null, 2),
           );
           form.reset({ range: values.range, password: '' });
-          toast.success(t('settings.backupExported'));
         } catch (reason) {
           if (isCurrent()) form.setError('root', { message: errorMessage(reason) });
         }
@@ -470,7 +478,6 @@ function BackupExport({ formId, report }: { formId: string; report: DraftReporte
           name="range"
           render={({ field }) => (
             <SettingsSelect
-              triggerClassName="w-full max-w-full"
               label={t('settings.exportRange')}
               value={field.value}
               options={[
@@ -484,13 +491,8 @@ function BackupExport({ formId, report }: { formId: string; report: DraftReporte
           )}
         />
       )}
-      {protectedPrivate && (
-        <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-          {t('settings.backupContents')}
-        </p>
-      )}
       {protectedPrivate && range !== 'normal' && (
-        <label className="data-input-field">
+        <label>
           <span>{t('settings.backupPassword')}</span>
           <Input
             type="password"
@@ -514,8 +516,12 @@ function BackupExport({ formId, report }: { formId: string; report: DraftReporte
       <FormError error={errors.password} />
       <FormError error={errors.root} />
       {protectedPrivate && (
-        <div className="data-form-actions">
-          <Button type="submit" size="sm" disabled={isSubmitting || (locked && range !== 'normal')}>
+        <div className="settings-form-actions">
+          <Button
+            type="submit"
+            size="form-action"
+            disabled={isSubmitting || (locked && range !== 'normal')}
+          >
             {t(isSubmitting ? 'settings.exporting' : 'settings.exportSelected')}
           </Button>
         </div>
@@ -654,7 +660,7 @@ function BackupRestore({ report }: { report: DraftReporter }) {
     >
       <SettingsFilePicker
         label={t('settings.backupFile')}
-        hint={t('settings.dataTasks.backupFileHint')}
+        format="JSON"
         file={file}
         accept="application/json,.json"
         registration={form.register('file', {
@@ -667,10 +673,10 @@ function BackupRestore({ report }: { report: DraftReporter }) {
         invalid={Boolean(errors.file)}
       />
       <FormError error={errors.file} />
-      <div className="data-form-actions">
+      <div className="settings-form-actions">
         <Button
           type="submit"
-          size="sm"
+          size="form-action"
           disabled={isSubmitting}
           onClick={() => form.setValue('action', 'preview')}
         >
@@ -709,7 +715,6 @@ function BackupRestore({ report }: { report: DraftReporter }) {
             name="mode"
             render={({ field }) => (
               <SettingsSelect
-                triggerClassName="w-full max-w-full"
                 label={t('settings.restoreMode')}
                 value={field.value}
                 options={[
@@ -725,7 +730,7 @@ function BackupRestore({ report }: { report: DraftReporter }) {
             {t(mode === 'merge' ? 'settings.mergeHelp' : 'settings.replaceModeHelp')}
           </p>
           {backup.spaces.private?.protected && (
-            <label className="data-input-field">
+            <label>
               <span>{t('settings.restorePassword')}</span>
               <Input
                 type="password"
@@ -737,10 +742,10 @@ function BackupRestore({ report }: { report: DraftReporter }) {
             </label>
           )}
           <FormError error={errors.password} />
-          <div className="data-form-actions data-preview-actions">
+          <div className="settings-form-actions border-t border-border pt-3">
             <Button
               type="submit"
-              size="sm"
+              size="form-action"
               variant={mode === 'replace' ? 'destructive' : 'default'}
               disabled={isSubmitting}
               onClick={() => form.setValue('action', 'restore')}

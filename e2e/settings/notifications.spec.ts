@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { noHorizontalOverflow, settle } from '../helpers';
+import { noHorizontalOverflow, openSettings, settle } from '../helpers';
+import { appPassword, username, webDavFixture } from '../sync/webdav-fixture';
 
 async function assertNotificationUsable(notification: Locator, page: Page) {
   await expect(notification).toBeVisible();
@@ -24,28 +25,42 @@ async function assertNotificationUsable(notification: Locator, page: Page) {
     .toBe(true);
 }
 
-for (const viewport of [
-  { width: 1280, height: 800 },
-  { width: 320, height: 640 },
-]) {
-  test(`设置中的通知可读且不阻挡操作，嵌套确认可取消（${viewport.width}px）`, async ({
-    newTab,
-  }) => {
-    await newTab.setViewportSize(viewport);
-    await newTab.getByRole('button', { name: '设置', exact: true }).click();
-    const settings = newTab.getByRole('dialog', { name: '设置', exact: true });
-    await settings.getByRole('tab', { name: '云端同步', exact: true }).click();
-    await settings.getByLabel('服务器地址', { exact: true }).fill('https://dav.example.test/');
-    await settings.getByRole('switch', { name: '自动双向同步', exact: true }).click();
+test('宽屏和窄屏上的失败通知不遮挡操作，清除连接可取消', async ({ newTab }) => {
+  const remote = await webDavFixture({ failure: 401 });
+  try {
+    await newTab.setViewportSize({ width: 1280, height: 800 });
+    const settings = await openSettings(newTab, '同步备份');
+    await settings.getByRole('button', { name: '连接云端', exact: true }).click();
+    await settings.getByLabel('服务器地址', { exact: true }).fill(remote.url);
+    await settings.getByLabel('用户名', { exact: true }).fill(username);
+    await settings.getByLabel('密码', { exact: true }).fill(appPassword);
+    await settings.getByRole('switch', { name: '每天自动同步', exact: true }).click();
     await settings.getByRole('button', { name: '保存连接', exact: true }).click();
-    const notification = newTab
+    const sync = settings.getByRole('button', { name: '立即同步', exact: true });
+    await expect(sync).toBeEnabled();
+    const notifications = newTab
       .getByRole('region', { name: /^Notifications/, includeHidden: true })
-      .getByRole('listitem', { includeHidden: true })
-      .filter({ hasText: '连接已保存' });
-    await expect(notification).toHaveCount(1);
-    await assertNotificationUsable(notification, newTab);
-    await settings.getByRole('button', { name: '双向同步', exact: true }).click({ trial: true });
-    await expect(settings.getByRole('heading', { name: '覆盖与恢复', exact: true })).toBeVisible();
+      .getByRole('listitem', { includeHidden: true });
+    await expect(notifications).toHaveCount(0);
+    await sync.click();
+    const failure = notifications.filter({ hasText: /WebDAV 认证失败.*HTTP 401，GET/ });
+    await expect(failure).toHaveCount(1);
+    await failure.hover();
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 320, height: 640 },
+    ]) {
+      await newTab.setViewportSize(viewport);
+      await assertNotificationUsable(failure, newTab);
+      await sync.click({ trial: true });
+    }
+    await expect(failure).toBeVisible();
+    await settings.getByRole('button', { name: '恢复', exact: true }).click();
+    await expect(settings.getByRole('button', { name: '云端备份', exact: true })).toBeEnabled();
+    await settings.getByRole('button', { name: '连接设置', exact: true }).click();
+    await expect(
+      settings.getByRole('button', { name: '用本机数据替换云端', exact: true }),
+    ).toBeEnabled();
     await settings.getByRole('button', { name: '清除连接', exact: true }).click();
     const confirmation = newTab.getByRole('alertdialog');
     await expect(confirmation).toBeInViewport({ ratio: 1 });
@@ -56,9 +71,11 @@ for (const viewport of [
     await confirmation.getByRole('button', { name: '取消', exact: true }).click();
     await expect(confirmation).not.toBeVisible();
     await expect(settings).toBeVisible();
-    await expect(settings.getByRole('button', { name: '双向同步', exact: true })).toBeEnabled();
-  });
-}
+    await expect(sync).toBeEnabled();
+  } finally {
+    await remote.close();
+  }
+});
 
 test('Popup 失败通知在滚动后仍可读，表单和主操作保持可用', async ({ context, extensionId }) => {
   const popup = await context.newPage();

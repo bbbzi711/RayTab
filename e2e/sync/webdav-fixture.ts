@@ -8,11 +8,12 @@ export const appPassword = 'webdav-fixture-app-password';
 export async function webDavFixture({
   failure,
   nutstore,
-}: { failure?: 401 | 403; nutstore?: 'empty' | 'existing-directory' } = {}) {
+}: { failure?: 401 | 403; nutstore?: boolean } = {}) {
   const events: {
     method: string;
     path: string;
     status: number;
+    responseBytes: number;
     ifMatch?: string;
     ifNoneMatch?: string;
   }[] = [];
@@ -20,7 +21,7 @@ export async function webDavFixture({
   let version = 0;
   const directoryPath = nutstore ? '/dav/RayTab/' : '/dav/';
   const filePath = `${directoryPath}raytab.json`;
-  let directoryExists = nutstore !== 'empty';
+  let directoryExists = !nutstore;
   const authorization = `Basic ${Buffer.from(`${username}:${appPassword}`).toString('base64')}`;
   const server = createServer(fixtureTls, async (request, response) => {
     const method = request.method ?? '';
@@ -37,6 +38,7 @@ export async function webDavFixture({
         method,
         path,
         status,
+        responseBytes: Buffer.byteLength(body),
         ifMatch: request.headers['if-match'],
         ifNoneMatch: request.headers['if-none-match'],
       });
@@ -74,6 +76,10 @@ export async function webDavFixture({
       if (content !== undefined) {
         response.setHeader('Content-Type', 'application/json');
         response.setHeader('ETag', etag);
+        if (request.headers['if-none-match'] === etag) {
+          send(304);
+          return;
+        }
       }
       send(content === undefined ? 404 : 200, content);
       return;

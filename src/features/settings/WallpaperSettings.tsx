@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import type { SpaceSettings } from '@/storage/model';
@@ -28,19 +29,14 @@ export function WallpaperSettings({
         : settings.onlineWallpaperUrl
           ? t('settings.wallpaperEditor.onlineImage')
           : t('settings.wallpaperEditor.defaultImage')
-      : t('settings.backgrounds.' + settings.background);
+      : t('settings.wallpaperEditor.current');
 
   return (
-    <div className="grid min-w-0 gap-3 py-2">
-      <div className="settings-wallpaper-current flex min-w-0 items-center gap-3">
+    <div className="grid min-w-0 gap-3">
+      <div className="setting-row">
+        <span>{sourceLabel}</span>
         {/* Reuse the renderer's current image, including its local cache and live previews. */}
         <span className="settings-wallpaper-preview" aria-hidden="true" />
-        <span className="grid min-w-0 flex-1 gap-1">
-          <span className="text-sm font-medium">{t('settings.wallpaperEditor.current')}</span>
-          <span className="truncate text-xs text-muted-foreground" title={sourceLabel}>
-            {sourceLabel}
-          </span>
-        </span>
       </div>
       <SettingsSelect
         label={t('settings.wallpaperSource')}
@@ -51,16 +47,24 @@ export function WallpaperSettings({
         onChange={(value) => onUpdate({ background: value as SpaceSettings['background'] })}
       />
       {settings.background === 'gradient' && (
-        <div className="gradient-options" aria-label={t('settings.gradient')}>
+        <div className="gradient-options" role="group" aria-label={t('settings.gradient')}>
           {gradientPresets.map((gradient, index) => (
-            <button
+            <Button
               type="button"
+              variant="choice"
+              size="choice"
               key={gradient}
               style={{ backgroundImage: gradient }}
               aria-label={t('settings.gradientNamed', { number: index + 1 })}
               aria-pressed={settings.gradient === gradient}
               onClick={() => onUpdate({ gradient })}
-            />
+            >
+              {settings.gradient === gradient && (
+                <span className="rounded-full bg-black/60 p-1 text-white" aria-hidden="true">
+                  <Check className="size-3" />
+                </span>
+              )}
+            </Button>
           ))}
         </div>
       )}
@@ -69,7 +73,7 @@ export function WallpaperSettings({
           type="button"
           variant="outline"
           size="sm"
-          className="justify-self-start"
+          className="justify-self-end"
           onClick={() =>
             onUpdate({ featuredPhotoUrl: nextFeaturedPhoto(settings.featuredPhotoUrl) })
           }
@@ -78,7 +82,7 @@ export function WallpaperSettings({
         </Button>
       )}
       {settings.background === 'color' && (
-        <div className="setting-row">
+        <div className="setting-row setting-control-row">
           <label htmlFor="settings-solid-color">{t('settings.fields.solidColor')}</label>
           <input
             id="settings-solid-color"

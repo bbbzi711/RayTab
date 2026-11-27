@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { Check, SlidersHorizontal, Grid2X2, Palette, House, Layers3, Cloud, X } from 'lucide-react';
+import { SlidersHorizontal, Grid2X2, Palette, House, Layers3, Cloud, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -78,6 +78,7 @@ export default function SettingsPanel({
   const privateLocked = useRayTabStore((store) => store.state?.privateSecurity.locked);
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [showBookmarkImport, setShowBookmarkImport] = useState(false);
+  const [showPasswordForms, setShowPasswordForms] = useState(false);
   const [visited, setVisited] = useState<Set<SettingsTab>>(() => new Set(['general']));
   const [drafts, setDrafts] = useState<Record<string, { dirty: boolean; busy: boolean }>>({});
   const [saving, setSaving] = useState(false);
@@ -92,6 +93,14 @@ export default function SettingsPanel({
   const scrollPositions = useRef<Partial<Record<SettingsTab, number>>>({});
   const hasDraft = Object.values(drafts).some((draft) => draft.dirty);
   const busy = saving || Object.values(drafts).some((draft) => draft.busy);
+  const canRetry = Object.keys(failedPatch).length > 0;
+  const saveStatus = busy
+    ? 'settings.saving'
+    : failure || canRetry
+      ? 'settings.unsaved'
+      : hasDraft
+        ? 'settings.pendingChanges'
+        : undefined;
 
   useEffect(() => {
     tabRefs.current.general?.focus({ preventScroll: true });
@@ -278,39 +287,22 @@ export default function SettingsPanel({
       <header className="settings-header shrink-0">
         <div className="settings-brand" aria-label="RayTab">
           <span className="settings-brand-mark" aria-hidden="true">
-            <RayTabMark className="size-4" />{' '}
+            <RayTabMark className="size-4" />
           </span>
           <span>RayTab</span>
         </div>
         <div className="settings-heading">
-          <h1 className="m-0 text-[15px] font-semibold leading-6">
+          <h1 className="text-base font-semibold leading-6">
             <span className="sr-only">{t('settings.title')} · </span>
             {t('settings.tabs.' + activeTab)}
           </h1>
           <div
-            className="settings-autosave"
+            className={saveStatus ? 'settings-autosave' : 'sr-only'}
             role="status"
             aria-label={t('settings.saveStatus')}
-            aria-live="polite"
-            title={t('settings.autoSaveHelp')}
           >
-            {!busy && !failure && !hasDraft && !Object.keys(failedPatch).length && (
-              <Check className="size-3" aria-hidden="true" />
-            )}
-            <span>
-              {t(
-                busy
-                  ? 'settings.saving'
-                  : failure || Object.keys(failedPatch).length
-                    ? 'settings.unsaved'
-                    : hasDraft
-                      ? 'settings.pendingChanges'
-                      : hasSaved
-                        ? 'settings.saved'
-                        : 'settings.autoSave',
-              )}
-            </span>
-            {Object.keys(failedPatch).length > 0 && (
+            {saveStatus ? t(saveStatus) : hasSaved && t('settings.saved')}
+            {canRetry && (
               <Button type="button" variant="ghost" size="xs" disabled={saving} onClick={retry}>
                 {t('settings.retry')}
               </Button>
@@ -355,7 +347,6 @@ export default function SettingsPanel({
                 tabIndex={activeTab === tab ? 0 : -1}
                 className="settings-nav-tab min-w-0 w-full gap-1.5 px-1.5"
                 onClick={() => changeTab(tab)}
-                title={t('settings.tabs.' + tab)}
               >
                 <Icon className="size-4" aria-hidden="true" />
                 <span className="min-w-0 whitespace-normal text-left leading-4">
@@ -367,7 +358,7 @@ export default function SettingsPanel({
         </nav>
 
         <div className="settings-content" ref={content}>
-          {failure && Object.keys(failedPatch).length > 0 && (
+          {failure && canRetry && (
             <p className="mb-3 wrap-anywhere text-xs leading-5 text-destructive" role="alert">
               {failure}
             </p>
@@ -454,23 +445,26 @@ export default function SettingsPanel({
 
           {panel(
             'groups',
-            <>
-              <SettingsSection title={t('settings.sections.groups')}>
-                {groupManagement}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="form-action"
-                  disabled={busy}
-                  aria-expanded={showBookmarkImport}
-                  aria-controls="group-bookmark-import"
-                  onClick={() => setShowBookmarkImport(!showBookmarkImport)}
-                >
-                  {t('settings.importBookmarks')}
-                </Button>
+            <SettingsSection>
+              <div>
+                <div className="group-settings-row">
+                  <h2 className="text-sm font-semibold">{t('settings.sections.groups')}</h2>
+                  <Button
+                    type="button"
+                    variant={showBookmarkImport ? 'secondary' : 'outline'}
+                    size="form-action"
+                    className="text-center"
+                    disabled={busy}
+                    aria-expanded={showBookmarkImport}
+                    aria-controls="group-bookmark-import"
+                    onClick={() => setShowBookmarkImport(!showBookmarkImport)}
+                  >
+                    {t('settings.importBookmarks')}
+                  </Button>
+                </div>
                 <fieldset
                   id="group-bookmark-import"
-                  className="data-settings min-w-0 pt-3"
+                  className="min-w-0 border-t border-border py-3"
                   hidden={!showBookmarkImport}
                   disabled={Boolean(
                     drafts.sync?.busy ||
@@ -484,46 +478,64 @@ export default function SettingsPanel({
                     </Suspense>
                   )}
                 </fieldset>
-              </SettingsSection>
-              <SettingsSection title={t('settings.sidebar')}>
-                <SettingsSelect
-                  triggerClassName="settings-group-sidebar-select"
-                  label={t('settings.fields.sidebarMode')}
-                  value={settings.sidebarMode}
-                  options={(['always', 'auto', 'hidden'] as const).map(
-                    (mode) => [mode, t('settings.sidebarModes.' + mode)] as const,
-                  )}
-                  onChange={(value) =>
-                    update({ sidebarMode: value as SpaceSettings['sidebarMode'] })
-                  }
-                />
-                {settings.sidebarMode === 'auto' && (
-                  <p className="m-0 pb-2 text-xs leading-5 text-muted-foreground">
-                    {t('settings.sidebarHelp')}
-                  </p>
+                {groupManagement}
+                <div className="group-sidebar-row border-t border-border">
+                  <SettingsSelect
+                    label={t('settings.sidebar')}
+                    value={settings.sidebarMode}
+                    options={(['always', 'auto', 'hidden'] as const).map(
+                      (mode) => [mode, t('settings.sidebarModes.' + mode)] as const,
+                    )}
+                    onChange={(value) =>
+                      update({ sidebarMode: value as SpaceSettings['sidebarMode'] })
+                    }
+                  />
+                </div>
+                {protectedPrivate && (
+                  <div className="border-t border-border">
+                    <div className="group-settings-row">
+                      <span>{t('settings.groupPassword')}</span>
+                      {privateLocked ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="form-action"
+                          aria-label={t('navigation.unlockGroups')}
+                          onClick={() => {
+                            setShowPasswordForms(true);
+                            onUnlockGroups();
+                          }}
+                        >
+                          {t('messages.unlock')}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant={showPasswordForms ? 'secondary' : 'outline'}
+                          size="form-action"
+                          className="text-center"
+                          aria-expanded={showPasswordForms}
+                          aria-controls="group-password-forms"
+                          onClick={() => setShowPasswordForms(!showPasswordForms)}
+                        >
+                          {t('settings.manageGroupPassword')}
+                        </Button>
+                      )}
+                    </div>
+                    {!privateLocked && (
+                      <div
+                        id="group-password-forms"
+                        className="divide-y divide-border border-t border-border [&>form]:py-3"
+                        hidden={!showPasswordForms}
+                      >
+                        <PasswordForm mode="change" report={report} />
+                        <PasswordForm mode="remove" report={report} />
+                      </div>
+                    )}
+                  </div>
                 )}
-              </SettingsSection>
-              {protectedPrivate && (
-                <SettingsSection title={t('settings.groupPassword')}>
-                  {privateLocked && (
-                    <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-                      {t('settings.lockedHelp')}
-                    </p>
-                  )}
-                  {privateLocked && (
-                    <Button type="button" variant="outline" size="sm" onClick={onUnlockGroups}>
-                      {t('navigation.unlockGroups')}
-                    </Button>
-                  )}
-                  {!privateLocked && (
-                    <>
-                      <PasswordForm mode="change" report={report} />
-                      <PasswordForm mode="remove" report={report} />
-                    </>
-                  )}
-                </SettingsSection>
-              )}
-            </>,
+              </div>
+            </SettingsSection>,
           )}
 
           {panel(

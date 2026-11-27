@@ -1,3 +1,5 @@
+import { createPopulatedState } from '../helpers/sites';
+import { storageArea } from './browser-storage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
 import { vectorArtwork, vectorImage } from '../helpers/images';
@@ -20,20 +22,6 @@ const STATUS = 'raytab-sync-status';
 const BASELINE = 'raytab-sync-baseline';
 const encoded = (id: string, text = id) => ({ id, type: 'image/png', data: btoa(text) });
 const image = (text: string) => new Blob([text], { type: 'image/png' });
-function storageArea(values: Record<string, unknown>) {
-  return {
-    async get(key: string) {
-      return structuredClone({ [key]: values[key] });
-    },
-    async set(entries: Record<string, unknown>) {
-      Object.assign(values, structuredClone(entries));
-    },
-    async remove(keys: string | string[]) {
-      for (const key of Array.isArray(keys) ? keys : [keys]) delete values[key];
-    },
-  };
-}
-
 describe('icon sync, durable conflict resources and encrypted payloads', () => {
   let repository: typeof import('../../src/storage/repository').repository;
   let engine: typeof import('../../src/sync/core/engine');
@@ -66,7 +54,7 @@ describe('icon sync, durable conflict resources and encrypted payloads', () => {
     vi.stubGlobal('fetch', fetchMock);
     repository = (await import('../../src/storage/repository')).repository;
     engine = await import('../../src/sync/core/engine');
-    await repository.restore(createInitialState(), new Map());
+    await repository.restore(createPopulatedState(), new Map());
     await engine.saveSyncConfig({
       connection: {
         type: 'webdav',
@@ -171,7 +159,7 @@ describe('icon sync, durable conflict resources and encrypted payloads', () => {
     }
   });
 
-  it('keeps icon source and resource atomic, merges the independent background and restores a remote icon after reload', async () => {
+  it('keeps the cloud icon, merges the independent background and restores local bytes after reload', async () => {
     await engine.synchronize();
     const before = await repository.read();
     const id = before.spaces.normal.sites[0].id;
@@ -201,38 +189,45 @@ describe('icon sync, durable conflict resources and encrypted payloads', () => {
       entity: 'site',
       id,
       field: 'icon',
+      applied: 'remote',
       local: { source: 'resource', resourceId: 'local-icon' },
       remote: { source: 'auto', resourceId: 'remote-icon' },
     });
     expect(
       (await repository.read()).spaces.normal.sites.find((site) => site.id === id),
     ).toMatchObject({
-      icon: status.conflicts[0].local,
+      icon: status.conflicts[0].remote,
       iconBackground: { mode: 'color', color: '#654321' },
     });
-    expect(await repository.resource('remote-icon')).toBeUndefined();
-    expect(JSON.stringify(values[BASELINE])).toContain(
-      encoded('remote-icon', 'original remote bytes').data,
+    expect(await (await repository.resource('remote-icon'))!.text()).toBe('original remote bytes');
+    expect((await parseBackup(content)).spaces.normal!.resources.map((asset) => asset.id)).toEqual([
+      'remote-icon',
+    ]);
+    expect(content).not.toContain(encoded('local-icon', 'original local bytes').data);
+    expect(JSON.stringify(values[STATUS])).toContain(
+      encoded('local-icon', 'original local bytes').data,
     );
     await engine.synchronize();
     expect((await engine.loadSyncStatus()).conflicts).toEqual(status.conflicts);
     await reload();
     status = await engine.loadSyncStatus();
-    expect(await repository.resource('remote-icon')).toBeUndefined();
-    await engine.resolveSyncConflict(status.conflicts[0], 'remote');
+    expect(await repository.resource('local-icon')).toBeUndefined();
+    await engine.resolveSyncConflict(status.conflicts[0], 'local');
     expect(
       (await repository.read()).spaces.normal.sites.find((site) => site.id === id)!.icon,
-    ).toEqual({ source: 'auto', resourceId: 'remote-icon' });
-    expect(await (await repository.resource('remote-icon'))!.text()).toBe('original remote bytes');
-    expect(await repository.resource('local-icon')).toBeUndefined();
+    ).toEqual({ source: 'resource', resourceId: 'local-icon' });
+    expect(await (await repository.resource('local-icon'))!.text()).toBe('original local bytes');
+    expect(await repository.resource('remote-icon')).toBeUndefined();
     expect((await engine.loadSyncStatus()).conflicts).toEqual([]);
     await engine.synchronize();
     expect(
       (await parseBackup(content)).spaces.normal!.resources.map(
         (resource: { id: string }) => resource.id,
       ),
-    ).toEqual(['remote-icon']);
-    expect(JSON.stringify(values[BASELINE])).not.toContain('local-icon');
+    ).toEqual(['local-icon']);
+    expect(JSON.stringify(values[BASELINE])).not.toContain(
+      encoded('remote-icon', 'original remote bytes').data,
+    );
   });
 
   it('retains cached website images for a whole-site conflict against a new text icon', async () => {
@@ -267,8 +262,10 @@ describe('icon sync, durable conflict resources and encrypted payloads', () => {
       (await parseBackup(content)).spaces.normal!.data.sites.find(
         (site: { id: string }) => site.id === added.id,
       )!.icon,
-    ).toEqual(added.icon);
-    expect(await repository.resource('whole-website-icon')).toBeUndefined();
+    ).toEqual({ source: 'auto', resourceId: 'whole-website-icon' });
+    expect(await (await repository.resource('whole-website-icon'))!.text()).toBe(
+      'website image bytes',
+    );
     await engine.synchronize();
     expect((await engine.loadSyncStatus()).conflicts).toEqual([conflict]);
     await reload();
@@ -307,7 +304,7 @@ describe('icon sync, durable conflict resources and encrypted payloads', () => {
   });
 
   it('converts the known baseline and pending icon/color/whole-site conflicts, retaining the remote version token and candidate bytes', async () => {
-    const old = createLegacyV4State();
+    const old = createLegacyV4State(createPopulatedState());
     const site = old.spaces.normal.sites[0];
     const second = old.spaces.normal.sites[1];
     const legacyDocument = {
@@ -420,7 +417,7 @@ describe('icon sync, durable conflict resources and encrypted payloads', () => {
     expect(await (await repository.resource('pending-icon'))!.text()).toBe('pending-icon');
     await reload();
     await engine.resolveSyncConflict((await engine.loadSyncStatus()).conflicts[0], 'remote');
-    expect(values[BASELINE]).toBe(cleanedBaseline);
+    expect(values[BASELINE]).toEqual(cleanedBaseline);
     expect((await repository.read()).spaces.normal.sites[1]).toMatchObject({
       title: 'Cached whole remote',
       icon: { source: 'auto', resourceId: 'pending-whole' },
@@ -429,7 +426,7 @@ describe('icon sync, durable conflict resources and encrypted payloads', () => {
   });
 
   it('compares normalized authenticated private payloads instead of randomized ciphertext or their previous icon schema', async () => {
-    const old = createLegacyV4State();
+    const old = createLegacyV4State(createPopulatedState());
     old.spaces.private.sites = [
       {
         ...old.spaces.normal.sites[0],
@@ -480,77 +477,127 @@ describe('icon sync, durable conflict resources and encrypted payloads', () => {
   });
 
   it.each(['local', 'remote'] as const)(
-    'resolves only the conflicting protected group using the %s version after reload',
+    'keeps recoverable encrypted copies locally and applies the %s choice after reload',
     async (choice) => {
       await setAllRange();
       await createProtectedGroup();
       await updatePrivate('Ancestor private');
       await engine.synchronize('push');
       const ancestor = await repository.snapshot();
-      const baseline = structuredClone(values[BASELINE]);
       await updatePrivate('Local private');
-      await repository.update((state) => {
-        state.spaces.normal.sites[1].title = 'Local public';
-      });
-      const localBefore = await repository.read();
-      const remoteState: RayState = structuredClone(ancestor.state);
+      const privateImage = 'private-icon-only-on-this-device';
+      await repository.update(
+        (state) => {
+          state.spaces.normal.sites[1].title = 'Local public';
+          state.spaces.private.sites[0].icon = { source: 'resource', resourceId: privateImage };
+          state.privateSettingOverrides.cardSize = 81;
+        },
+        new Map([[privateImage, image(privateImage)]]),
+      );
+      const remoteState = structuredClone(ancestor.state);
       remoteState.spaces.private.sites[0].title = 'Remote private';
+      remoteState.spaces.private.sites[0].icon = { source: 'text', text: 'DAV' };
       remoteState.spaces.normal.sites[0].title = 'Remote public';
+      remoteState.privateSettingOverrides.cardSize = 158;
       content = JSON.stringify(
         encodeBackup(await createBackup(remoteState, ancestor.resources, 'all', 'sync-password')),
       );
       version++;
-      const remoteBefore = content;
-      fetchMock.mockClear();
-      await expect(engine.synchronize()).rejects.toThrow('errors.sync.protectedGroupConflict');
-      expect(content).toBe(remoteBefore);
-      expect(await repository.read()).toEqual(localBefore);
-      expect(values[BASELINE]).toEqual(baseline);
-      expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+      await engine.synchronize();
       const status = await engine.loadSyncStatus();
-      expect(status).toMatchObject({
-        retryCount: 1,
-        lastError: { code: 'errors.sync.protectedGroupConflict' },
-        conflicts: [
-          {
-            entity: 'group',
-            id: protectedId,
-            field: 'protected-group',
-            local: localBefore.revision,
-            remote: `v${version}`,
-          },
-        ],
+      expect(status.lastError).toBeUndefined();
+      const group = status.conflicts.find((item) => item.field === 'protected-group')!;
+      const settings = status.conflicts.find((item) => item.field === 'protected-settings')!;
+      expect(group).toMatchObject({
+        applied: 'remote',
+        id: protectedId,
+        local: { algorithm: 'AES-GCM' },
       });
-      expect(JSON.stringify(values[STATUS])).not.toContain('Local private');
-      expect(JSON.stringify(values[STATUS])).not.toContain('Remote private');
-      await reload();
-      expect((await engine.loadSyncStatus()).conflicts).toEqual(status.conflicts);
-      await expect(engine.resolveSyncConflict(status.conflicts[0], choice)).rejects.toThrow(
-        'messages.unlockThePrivateSpaceBeforeCreatingABackupThatIncludesIt',
-      );
-      expect(content).toBe(remoteBefore);
-      await repository.unlockPrivate(vaultPassword);
-      await engine.resolveSyncConflict(status.conflicts[0], choice);
-      expect((await engine.loadSyncStatus()).conflicts).toEqual([]);
-      expect((await engine.loadSyncStatus()).lastError).toBeUndefined();
-      const expected = choice === 'local' ? 'Local private' : 'Remote private';
-      const state = await repository.read();
+      expect(settings).toMatchObject({ applied: 'remote' });
+      expect((await repository.read()).spaces.private.sites[0].title).toBe('Remote private');
+      expect((await repository.read()).privateSettingOverrides.cardSize).toBe(158);
       const published = await parseBackup(content);
-      expect(state.spaces.private.sites[0].title).toBe(expected);
-      expect((await privateBackupPayload(published, 'sync-password'))?.data.sites[0].title).toBe(
-        expected,
-      );
-      expect(content).not.toContain(expected);
-      expect(state.spaces.normal.sites.slice(0, 2).map((r) => r.title)).toEqual([
-        'Remote public',
-        'Local public',
-      ]);
+      const cloudPrivate = await privateBackupPayload(published, 'sync-password');
+      expect(cloudPrivate?.data.sites[0].title).toBe('Remote private');
+      expect(cloudPrivate?.resources.some((item) => item.id === privateImage)).toBe(false);
       expect(published.spaces.normal!.data.sites.slice(0, 2).map((r) => r.title)).toEqual([
         'Remote public',
         'Local public',
       ]);
+      for (const text of ['Local private', 'Remote private', privateImage, btoa(privateImage)])
+        expect(JSON.stringify(values)).not.toContain(text);
+      expect(content).not.toContain('Local private');
+      await reload();
+      expect((await engine.loadSyncStatus()).conflicts).toEqual(status.conflicts);
+      await expect(engine.resolveSyncConflict(group, 'local')).rejects.toThrow(
+        'messages.unlockThePrivateSpaceFirst',
+      );
+      expect(await repository.resource(privateImage)).toBeUndefined();
+      await repository.unlockPrivate(vaultPassword);
+      await repository.update((state) => {
+        state.spaces.private.sites[0].url = 'https://changed-after-sync.example/';
+        state.privateSettingOverrides.overlay = 0.03;
+      });
+      const config = (await engine.loadSyncConfig())!;
+      await engine.saveSyncConfig({ ...config, privatePassword: 'wrong-password' });
+      await expect(engine.resolveSyncConflict(group, 'local')).rejects.toThrow(
+        'messages.thePasswordIsIncorrectOrTheEncryptedDataIsDamaged',
+      );
+      expect((await engine.loadSyncStatus()).conflicts).toEqual(status.conflicts);
+      await engine.saveSyncConfig(config);
+      const beforeRecovery = content;
+      await engine.resolveSyncConflict(group, choice);
+      const state = await repository.read();
+      const expected = choice === 'local' ? 'Local private' : 'Remote private';
+      expect(state.spaces.private.sites[0].title).toBe(expected);
+      expect(state.spaces.private.sites[0].url).toBe('https://changed-after-sync.example/');
+      const recoveredImage = await repository.resource(privateImage);
+      expect(await recoveredImage?.text()).toBe(choice === 'local' ? privateImage : undefined);
+      expect((await engine.loadSyncStatus()).conflicts).toEqual([settings]);
+      await engine.resolveSyncConflict(settings, choice);
+      expect((await repository.read()).privateSettingOverrides).toMatchObject({
+        cardSize: choice === 'local' ? 81 : 158,
+        overlay: 0.03,
+      });
+      expect((await engine.loadSyncStatus()).conflicts).toEqual([]);
+      expect(content).toBe(beforeRecovery);
+      await engine.synchronize();
+      expect(
+        (await privateBackupPayload(await parseBackup(content), 'sync-password'))?.data.sites[0]
+          .title,
+      ).toBe(expected);
+      expect(content).not.toContain(expected);
+      await repository.lockPrivate();
+      expect(await repository.resource(privateImage)).toBeUndefined();
     },
   );
+
+  it('honors an existing encrypted conflict decision saved by an older release', async () => {
+    await setAllRange();
+    await createProtectedGroup();
+    await updatePrivate('Initial protected title');
+    await engine.synchronize('push');
+    const ancestor = await repository.snapshot();
+    await updatePrivate('Old local candidate');
+    ancestor.state.spaces.private.sites[0].title = 'Old remote candidate';
+    content = JSON.stringify(
+      encodeBackup(await createBackup(ancestor.state, ancestor.resources, 'all', 'sync-password')),
+    );
+    version++;
+    const pending = createSyncConflict({
+      entity: 'group',
+      id: protectedId,
+      field: 'protected-group',
+      local: (await repository.read()).revision,
+      remote: `v${version}`,
+    });
+    values[STATUS] = { schemaVersion: 1, conflicts: [pending] };
+    await engine.resolveSyncConflict(pending, 'local');
+    expect((await engine.loadSyncStatus()).conflicts).toEqual([]);
+    const published = await privateBackupPayload(await parseBackup(content), 'sync-password');
+    expect(published?.data.sites[0].title).toBe('Old local candidate');
+    expect(content).not.toContain('Old local candidate');
+  });
 
   it('does not advance storage or write data when a pending remote resource is missing', async () => {
     const before = await repository.read();

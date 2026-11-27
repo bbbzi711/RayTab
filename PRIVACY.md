@@ -1,6 +1,6 @@
 # 隐私说明
 
-适用版本：0.3.1。更新日期：2026-11-17。
+更新日期：2026-11-27。
 
 本说明适用于 Microsoft Edge 加载项 RayTab，也适用于其 Chrome 和 Firefox 扩展构建。各版本均使用所在浏览器的本地存储，数据处理规则相同。
 
@@ -10,8 +10,9 @@ RayTab 将网站、分组、文件夹、设置、本地图标和壁纸保存在�
 - Chrome 和 Edge 共用的 Chromium 版首次选中「默认」。提交搜索时，RayTab 通过浏览器的 Search API 将搜索词交给浏览器设置的默认搜索引擎。Firefox 版首次选中必应。切换到 RayTab 内置或自定义的引擎后，搜索词仅在提交时发送到所选引擎的搜索地址。RayTab 不保存搜索历史，所选引擎会在重载和重启后保留。
 - 访问网站时，目标网站的隐私政策适用。
 - 本地图标、壁纸、加密和备份在本机处理，导出的备份可能包含网址和图片。
-- 只有用户主动配置同步后，RayTab 才会把所选空间的备份发送到用户指定的 WebDAV、GitHub 或 Gitee。普通空间内容可读；设置同步密码的私密空间内容以加密信封保存。连接账号、应用密码或访问令牌持久保存在当前浏览器本地，未额外加密，用于重启后继续自动同步；不写入备份或同步文件，也不作为同步错误详情记录。私密同步加密密码仅在当前浏览器会话保留。
-- 同步使用 HTTPS，不自动跟随重定向。WebDAV 请求发往用户填写的服务器；GitHub 请求 api.github.com，Gitee 请求 gitee.com。认证信息随对应服务请求发送，普通空间备份在目标服务中仍可读。云服务可按其政策处理请求、账号和文件，请选择可信的私有存储位置。受密码保护的私密空间需要解锁后手动同步；自动同步保持现有适用范围。
+- 只有用户主动配置同步后，RayTab 才会把所选分组的备份发送到用户指定的 WebDAV 服务器。同步使用 HTTPS，不自动跟随重定向。WebDAV 用户名和密码保存在当前浏览器本地，未额外加密，用于重启后继续自动同步。凭据不写入备份、同步文件或同步错误详情。
+- 默认每天同步未加密分组和设置，这些内容在服务器上可读。勾选「包含加密分组」后，解锁时可用同步密码加密并同步这些分组。同步密码仅在当前浏览器会话保留。云服务可按其政策处理请求、账号和文件，请选择可信的私有存储位置。
+- 冲突副本及所需图片留在本机，加密分组的副本使用同步密码加密。恢复的改动随下次同步上传。检测到旧 GitHub 或 Gitee 连接时，RayTab 会清除本机的旧令牌和会话同步密码。
 - 点击工具栏快捷添加时读取当前页面的网址和标题，用于保存网站，不持续跟踪浏览活动。
 - 读取浏览器书签仅用于用户主动发起的导入。RayTab 不读取浏览历史。
 - 网站图标直接从所填网站获取。普通空间添加网站后离开网址输入框、在 Popup 确认添加、或主动获取图标时，会请求对应网页及网页声明的 Icon、Apple Touch Icon、Manifest 中的图标，并检查通用 Apple Touch Icon 路径及网站自身的结构化 Logo；低清或没有可用图片时以该网站的 `/favicon.ico` 兜底。网页声明的资源可能位于该网站使用的 CDN 或其他域名，相关站点可看到请求地址及出口 IP。请求不携带 Cookie 或 Referer，不调用第三方品牌目录或 favicon 代理服务。
@@ -33,7 +34,9 @@ The Chromium build for Chrome and Microsoft Edge initially selects Default. On s
 
 Icon discovery contacts the entered website and its declared resources/CDNs without cookies or referrers. Private-space discovery is explicit. Saved icons work offline and are included in backups. Unsplash supplies default and curated images; bing.biturl.top is the third-party daily-wallpaper endpoint. Custom online images contact the configured URL and redirect destinations. These services can see the requested URL and connection information such as IP address. Local images, gradients and solid colors do not require image requests.
 
-Optional HTTPS sync sends selected sites, settings and saved images to the configured WebDAV server, api.github.com or gitee.com. Authenticated sync requests never follow redirects. Connection usernames, app passwords and tokens persist locally without additional encryption to allow automatic sync after restart; they are excluded from exported/synced backups and sync error details. Normal-space backups remain readable. Password-protected private data uses PBKDF2-SHA256 and AES-GCM; protected private sync is manual after unlocking. The private sync password is session-only.
+Optional HTTPS sync sends selected sites, settings and saved images to your WebDAV server. Authenticated requests never follow redirects. The WebDAV username and password persist locally without additional encryption so sync can resume after restart. Backups, sync files and sync error details exclude these credentials.
+
+Unencrypted groups and settings sync daily by default and are readable on the server. If you include encrypted groups, they sync only while unlocked, using a session-only sync password. Password-protected private data uses PBKDF2-SHA256 and AES-GCM. Conflict copies and their images stay on this device. Copies for encrypted groups are encrypted with the sync password. Restored edits upload on the next sync. RayTab clears the local token and session sync password when it detects an old GitHub or Gitee connection.
 
 You can edit, delete, import and export local data. Disconnecting removes local sync credentials, status and baseline, not sites or remote files. Local data remains until you remove it, clear extension data or uninstall; manage exported and remote copies separately. RayTab does not operate a server receiving credentials or backups. Its use of information received from Google APIs adheres to the Chrome Web Store User Data Policy, including Limited Use requirements. Data is not sold or used for advertising profiles, credit decisions or unrelated purposes. This does not assert encryption of all local data or store approval.
 

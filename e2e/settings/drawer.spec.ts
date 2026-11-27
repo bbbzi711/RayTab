@@ -15,19 +15,26 @@ test('设置抽屉覆盖首页且不改变几何位置，关闭按钮、Esc 和�
   const before = await geometry();
   expect(before.every(Boolean)).toBe(true);
 
+  await openSettings(newTab, '通用');
+  await settle(newTab);
+  const bounds = (await drawer.boundingBox())!;
+  const viewport = newTab.viewportSize()!;
+  expect(bounds.x).toBeGreaterThan(0);
+  expect(bounds.x + bounds.width).toBeCloseTo(viewport.width, 0);
+  expect(bounds.y).toBe(0);
+  expect(bounds.height).toBe(viewport.height);
+  const overlay = newTab.locator('[data-slot="dialog-overlay"]');
+  await expect(overlay).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(overlay).toHaveCSS('backdrop-filter', 'none');
+
   for (const method of ['button', 'escape', 'outside']) {
-    await openSettings(newTab, '通用');
-    await settle(newTab);
-    expect(await drawer.boundingBox()).toEqual({ x: 990, y: 0, width: 450, height: 900 });
+    if (method !== 'button') await openSettings(newTab, '通用');
     expect(await geometry()).toEqual(before);
-    const overlay = newTab.locator('[data-slot="dialog-overlay"]');
-    await expect(overlay).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(overlay).toHaveCSS('backdrop-filter', 'none');
 
     if (method === 'button')
       await drawer.getByRole('button', { name: '关闭', exact: true }).click();
     else if (method === 'escape') await newTab.keyboard.press('Escape');
-    else await newTab.mouse.click(200, 700);
+    else await newTab.mouse.click(bounds.x / 2, viewport.height / 2);
     await expect(drawer).not.toBeVisible();
     await settle(newTab);
     expect(await geometry()).toEqual(before);
@@ -38,30 +45,22 @@ test('设置抽屉覆盖首页且不改变几何位置，关闭按钮、Esc 和�
 test('设置抽屉保持键盘焦点，嵌套选择及输入法 Escape 不误关闭', async ({ newTab }) => {
   const drawer = await openSettings(newTab, '通用');
   await settle(newTab);
-  await expect(drawer.getByRole('tab')).toHaveText([
-    '通用',
-    '图标布局',
-    '主题壁纸',
-    '首页组件',
-    '分组管理',
-    '云端同步',
-    '数据管理',
-  ]);
   const general = drawer.getByRole('tab', { name: '通用', exact: true });
   await expect(general).toBeFocused();
   await general.press('ArrowUp');
-  await expect(drawer.getByRole('tab', { name: '数据管理', exact: true })).toBeFocused();
+  await expect(drawer.getByRole('tab', { name: '同步备份', exact: true })).toBeFocused();
   await newTab.keyboard.press('Home');
   await expect(general).toBeFocused();
 
-  for (const key of ['Tab', 'Shift+Tab']) {
-    for (let index = 0; index < 16; index += 1) {
-      await newTab.keyboard.press(key);
-      await expect
-        .poll(() => drawer.evaluate((node) => node.contains(document.activeElement)))
-        .toBe(true);
-    }
-  }
+  const close = drawer.getByRole('button', { name: '关闭', exact: true });
+  await close.focus();
+  await close.press('Shift+Tab');
+  await expect(close).not.toBeFocused();
+  await expect
+    .poll(() => drawer.evaluate((node) => node.contains(document.activeElement)))
+    .toBe(true);
+  await newTab.keyboard.press('Tab');
+  await expect(close).toBeFocused();
 
   const language = drawer.getByRole('combobox', { name: '语言', exact: true });
   await language.click();

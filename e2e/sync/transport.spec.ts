@@ -8,8 +8,6 @@ import { username, appPassword, webDavFixture } from './webdav-fixture';
 
 for (const [method, status, scheme] of [
   ['GET', 301, 'https'],
-  ['GET', 302, 'http'],
-  ['PUT', 307, 'https'],
   ['PUT', 308, 'http'],
 ] as const) {
   test(`${method} ${status} 跳转到 ${scheme} 时不转发凭据或备份，保留本地数据和连接`, async ({
@@ -41,16 +39,17 @@ for (const [method, status, scheme] of [
     const url = `https://127.0.0.1:${(source.address() as AddressInfo).port}/backup.json`;
     try {
       await addSite(newTab, '保留的网站', 'https://keep.example.test/');
-      const settings = await openSettings(newTab, '云端同步');
+      const settings = await openSettings(newTab, '同步备份');
+      await settings.getByRole('button', { name: '连接云端', exact: true }).click();
       await settings.getByLabel('服务器地址', { exact: true }).fill(url);
       await settings.getByLabel('用户名', { exact: true }).fill(username);
       await settings
         .getByRole('form', { name: '同步连接', exact: true })
         .getByLabel('密码', { exact: true })
         .fill(appPassword);
-      await settings.getByRole('switch', { name: '自动双向同步', exact: true }).click();
+      await settings.getByRole('switch', { name: '每天自动同步', exact: true }).click();
       await settings.getByRole('button', { name: '保存连接', exact: true }).click();
-      await settings.getByRole('button', { name: '双向同步', exact: true }).click();
+      await settings.getByRole('button', { name: '立即同步', exact: true }).click();
       await expect(
         settings.getByRole('alert').filter({ hasText: '最终 HTTPS 地址' }).first(),
       ).toBeVisible();
@@ -67,7 +66,8 @@ for (const [method, status, scheme] of [
       expect(JSON.stringify(result)).not.toContain(appPassword);
       await newTab.reload();
       await expect(newTab.getByRole('link', { name: '保留的网站', exact: true })).toBeVisible();
-      const reloaded = await openSettings(newTab, '云端同步');
+      const reloaded = await openSettings(newTab, '同步备份');
+      await reloaded.getByRole('button', { name: '连接设置', exact: true }).click();
       await expect(reloaded.getByLabel('服务器地址', { exact: true })).toHaveValue(url);
       await expect(reloaded.getByLabel('用户名', { exact: true })).toHaveValue(username);
     } finally {
@@ -103,17 +103,17 @@ test('旧 HTTP 连接不会联网，仍能编辑为 HTTPS 并恢复同步', asyn
       },
     );
     await newTab.reload();
-    const settings = await openSettings(newTab, '云端同步');
-    await settings.getByRole('button', { name: '双向同步', exact: true }).click();
+    const settings = await openSettings(newTab, '同步备份');
     await expect(
       settings.getByRole('alert').filter({ hasText: 'HTTPS 地址' }).first(),
     ).toBeVisible();
+    await expect(settings.getByRole('button', { name: '立即同步', exact: true })).toHaveCount(0);
     expect(insecureRequests).toBe(0);
     await expect(settings.getByLabel('服务器地址', { exact: true })).toHaveValue(oldUrl);
     await expect(settings.getByLabel('用户名', { exact: true })).toHaveValue(username);
     await settings.getByLabel('服务器地址', { exact: true }).fill(remote.url);
     await settings.getByRole('button', { name: '保存连接', exact: true }).click();
-    await settings.getByRole('button', { name: '双向同步', exact: true }).click();
+    await settings.getByRole('button', { name: '立即同步', exact: true }).click();
     await expect.poll(() => remote.content()).toBeTruthy();
     await expect(settings.getByText(/上次成功：/)).toBeVisible();
     expect(insecureRequests).toBe(0);

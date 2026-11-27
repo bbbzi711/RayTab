@@ -1,36 +1,17 @@
-.data-settings .settings-form {
-  gap: 18px;
-}
-.data-settings .setting-control-row,
-.data-settings .data-input-field {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-.data-settings .data-form-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 10px;
-  min-width: 0;
-}
-.data-form-actions > button {
-  min-width: 0;
-  max-width: 100%;
-  white-space: normal;
-}
 .data-preview {
   display: grid;
-  gap: 20px;
+  gap: 14px;
   min-width: 0;
-  padding-top: 22px;
+  padding-top: 16px;
   border-top: 1px solid var(--preferences-line);
 }
-.data-preview-options,
+.data-preview-options {
+  display: grid;
+  min-width: 0;
+}
 .data-preview-content {
   display: grid;
-  gap: 12px;
+  gap: 6px;
   min-width: 0;
 }
 .data-preview-content > strong {
@@ -68,8 +49,4 @@
   color: var(--preferences-muted);
   font-size: 12px;
   line-height: 18px;
-}
-.data-preview-actions {
-  padding-top: 18px;
-  border-top: 1px solid var(--preferences-line);
 }

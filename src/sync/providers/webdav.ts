@@ -1,5 +1,5 @@
 import { request } from './http';
-import { SyncProviderError, type SyncProvider, type WebDavConfig } from './types';
+import { SyncProviderError, type SyncProvider, type SyncConnection } from './types';
 
 function resolveWebDavTarget(value: string) {
   let url: URL;
@@ -29,15 +29,23 @@ export function resolveWebDavFileUrl(value: string) {
   return resolveWebDavTarget(value).fileUrl;
 }
 
-export function createWebDavProvider(config: WebDavConfig): SyncProvider {
+export function createWebDavProvider(config: SyncConnection): SyncProvider {
   const { fileUrl, directoryUrl } = resolveWebDavTarget(config.url);
   const authorization = `Basic ${btoa(`${config.username}:${config.password}`)}`;
-  const read: SyncProvider['read'] = async () => {
+  const read: SyncProvider['read'] = async (ifNoneMatch) => {
+    const headers: Record<string, string> = {
+      Authorization: authorization,
+      Accept: 'application/json',
+    };
+    // A wildcard or list could validate a different file version than our local baseline.
+    if (ifNoneMatch && /^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(ifNoneMatch))
+      headers['If-None-Match'] = ifNoneMatch;
     try {
       const response = await request(fileUrl, {
-        headers: { Authorization: authorization, Accept: 'application/json' },
+        headers,
         cache: 'no-store',
       });
+      if (response.status === 304) return 'not-modified';
       return { content: await response.text(), version: response.headers.get('etag') };
     } catch (error) {
       if (error instanceof SyncProviderError && error.code === 'not-found') return null;

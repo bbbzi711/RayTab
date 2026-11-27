@@ -7,7 +7,9 @@ import {
 } from '../../src/storage/model';
 import { applyCommand } from '../../src/storage/operations';
 import {
+  applyConflictValue,
   createSyncConflict,
+  mergeSettings,
   mergeSpaceData,
   reconcileMergeConflicts,
 } from '../../src/sync/core/merge';
@@ -28,8 +30,16 @@ function addSite(state: RayState, id: string, groupId: string, folderId: string 
   });
 }
 
+function stateWithSites() {
+  const state = createInitialState();
+  const groupId = state.local.activeGroup.normal;
+  addSite(state, 'first', groupId);
+  addSite(state, 'second', groupId);
+  return state;
+}
+
 function concurrentGroupAdditions() {
-  const initial = createInitialState();
+  const initial = stateWithSites();
   const groupId = initial.local.activeGroup.normal;
   applyCommand(initial, { type: 'save-group', spaceId: 'normal', id: 'target', name: 'Target' });
   const local = structuredClone(initial);
@@ -58,8 +68,66 @@ function concurrentGroupAdditions() {
 }
 
 describe('three-way sync merge', () => {
+  it('keeps independent settings and only restores the chosen preference after a collision', () => {
+    const state = createInitialState();
+    const base = state.normalSettings;
+    const local = { ...base, theme: 'dark' as const, showClock: false };
+    const remote = { ...base, theme: 'light' as const, openInNewTab: false };
+    const { settings, conflicts } = mergeSettings(base, local, remote);
+    expect(settings).toMatchObject({ theme: 'light', showClock: false, openInNewTab: false });
+    expect(conflicts).toEqual([
+      expect.objectContaining({
+        field: 'theme',
+        applied: 'remote',
+        local: 'dark',
+        remote: 'light',
+      }),
+    ]);
+    state.normalSettings = { ...settings, showClock: true };
+    applyConflictValue(state, 'normal', conflicts[0], conflicts[0].local);
+    expect(state.normalSettings).toMatchObject({
+      theme: 'dark',
+      showClock: true,
+      openInNewTab: false,
+    });
+  });
+
+  it('keeps the selected search engine and its configuration together when recovering settings', () => {
+    const state = createInitialState();
+    const base = state.normalSettings;
+    const local = { ...base, searchEngine: 'baidu' };
+    const remote = {
+      ...base,
+      searchEngine: 'bing',
+      searchEngines: base.searchEngines.filter((engine) => engine.id !== 'baidu'),
+    };
+    const { settings, conflicts } = mergeSettings(base, local, remote);
+    state.normalSettings = settings;
+    expect(rayStateSchema.safeParse(state).success).toBe(true);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].field).toBe('searchEngines');
+    applyConflictValue(state, 'normal', conflicts[0], conflicts[0].local);
+    expect(state.normalSettings.searchEngine).toBe('baidu');
+    expect(rayStateSchema.safeParse(state).success).toBe(true);
+  });
+
+  it('retains missing optional settings through JSON storage and respects private overrides', () => {
+    const state = createInitialState();
+    const { settings, conflicts } = mergeSettings(undefined, state.normalSettings, {
+      ...state.normalSettings,
+      wallpaperId: 'remote-wallpaper',
+    });
+    expect(settings.wallpaperId).toBe('remote-wallpaper');
+    const conflict = JSON.parse(JSON.stringify(conflicts[0]));
+    expect(conflict).toMatchObject({ field: 'wallpaperId', local: null });
+    state.privateSettingOverrides = { wallpaperId: 'remote-wallpaper', showClock: false };
+    applyConflictValue(state, 'private', conflict, conflict.local);
+    expect(state.privateSettingOverrides.wallpaperId).toBeUndefined();
+    expect(state.privateSettingOverrides.showClock).toBe(false);
+  });
+
   it('combines independent edits and reports same-field conflicts', () => {
-    const base = createInitialState().spaces.normal;
+    const base = stateWithSites().spaces.normal;
     const local = structuredClone(base);
     const remote = structuredClone(base);
     local.sites[0].title = 'Local title';
@@ -74,13 +142,20 @@ describe('three-way sync merge', () => {
     remote.sites[0].updatedAt++;
     merged = mergeSpaceData(base, local, remote);
     expect(merged.conflicts).toContainEqual(
-      expect.objectContaining({ entity: 'site', id: local.sites[0].id, field: 'title' }),
+      expect.objectContaining({
+        entity: 'site',
+        id: local.sites[0].id,
+        field: 'title',
+        applied: 'remote',
+        local: 'Local title',
+        remote: 'Remote conflict',
+      }),
     );
-    expect(merged.data.sites[0].title).toBe('Local title');
+    expect(merged.data.sites[0].title).toBe('Remote conflict');
   });
 
   it('propagates deletions instead of reviving removed records', () => {
-    const initial = createInitialState();
+    const initial = stateWithSites();
     const base = structuredClone(initial.spaces.normal);
     applyCommand(initial, { type: 'delete-site', spaceId: 'normal', id: base.sites[0].id });
     const merged = mergeSpaceData(base, initial.spaces.normal, structuredClone(base));
@@ -88,7 +163,7 @@ describe('three-way sync merge', () => {
   });
 
   it('merges location atomically instead of mixing a group with an unrelated folder', () => {
-    const initial = createInitialState();
+    const initial = stateWithSites();
     const groupId = initial.local.activeGroup.normal;
     applyCommand(initial, { type: 'save-group', spaceId: 'normal', id: 'target', name: 'Target' });
     applyCommand(initial, {
@@ -112,14 +187,16 @@ describe('three-way sync merge', () => {
     applyCommand(remote, { type: 'move-site', spaceId: 'normal', id, groupId, folderId: 'folder' });
     const merged = mergeSpaceData(base, local.spaces.normal, remote.spaces.normal);
     expect(merged.data.sites.find((item) => item.id === id)).toMatchObject({
-      groupId: 'target',
-      folderId: null,
+      groupId,
+      folderId: 'folder',
       order: 0,
     });
     expect(merged.conflicts).toContainEqual(
       expect.objectContaining({
         id,
         field: 'location',
+        applied: 'remote',
+        local: { groupId: 'target', folderId: null, order: 0 },
         remote: { groupId, folderId: 'folder', order: 0 },
       }),
     );
@@ -158,7 +235,7 @@ describe('three-way sync merge', () => {
   });
 
   it('preserves websites when devices each delete the other remaining group', () => {
-    const initial = createInitialState();
+    const initial = stateWithSites();
     const groupId = initial.local.activeGroup.normal;
     applyCommand(initial, { type: 'save-group', spaceId: 'normal', id: 'target', name: 'Target' });
     const local = structuredClone(initial);
@@ -264,7 +341,7 @@ describe('three-way sync merge', () => {
   });
 
   it('keeps both new and previously saved location choices applicable after a group is deleted', () => {
-    const initial = createInitialState();
+    const initial = stateWithSites();
     const groupId = initial.local.activeGroup.normal;
     const id = initial.spaces.normal.sites[0].id;
     applyCommand(initial, { type: 'save-group', spaceId: 'normal', id: 'target', name: 'Target' });
@@ -291,7 +368,7 @@ describe('three-way sync merge', () => {
         (item) => item.id === id && item.field === 'location',
       )!;
       const current = result.data.sites.find((site) => site.id === id)!;
-      expect(conflict.local).toEqual({
+      expect(conflict[conflict.applied ?? 'local']).toEqual({
         groupId: current.groupId,
         folderId: current.folderId,
         order: current.order,
@@ -317,7 +394,7 @@ describe('three-way sync merge', () => {
   });
 
   it('drops obsolete conflicts after the conflicting website has been explicitly deleted', () => {
-    const state = createInitialState();
+    const state = stateWithSites();
     const id = state.spaces.normal.sites[0].id;
     const conflict = createSyncConflict({
       entity: 'site',
@@ -331,7 +408,7 @@ describe('three-way sync merge', () => {
   });
 
   it('keeps a whole-record remote choice usable when its original group has been deleted', () => {
-    const initial = createInitialState();
+    const initial = stateWithSites();
     const groupId = initial.local.activeGroup.normal;
     applyCommand(initial, { type: 'save-group', spaceId: 'normal', id: 'target', name: 'Target' });
     const local = structuredClone(initial);
@@ -349,15 +426,22 @@ describe('three-way sync merge', () => {
     const conflict = merged.conflicts.find(
       (item) => item.id === 'shared-site' && item.field === '*',
     )!;
-    expect(conflict.local).toEqual(merged.data.sites.find((site) => site.id === 'shared-site'));
-    const chosen = siteSchema.parse(conflict.remote);
-    expect(chosen).toMatchObject({ title: 'Remote content', groupId: merged.recovery?.groupId });
-    const resolved = structuredClone(local);
-    resolved.spaces.normal = merged.data;
-    Object.assign(
-      resolved.spaces.normal.sites.find((site) => site.id === 'shared-site')!,
-      chosen,
-    );
-    expect(rayStateSchema.safeParse(resolved).success).toBe(true);
+    expect(conflict.remote).toEqual(merged.data.sites.find((site) => site.id === 'shared-site'));
+    expect(conflict.remote).toMatchObject({
+      title: 'Remote content',
+      groupId: merged.recovery?.groupId,
+    });
+    expect(conflict.local).toMatchObject({ title: 'shared-site', groupId: 'target' });
+    const restored = structuredClone(local);
+    restored.spaces.normal = merged.data;
+    const target = restored.spaces.normal.sites.find((item) => item.id === 'shared-site')!;
+    target.url = 'https://later.example/';
+    applyConflictValue(restored, 'normal', conflict, conflict.local);
+    expect(rayStateSchema.safeParse(restored).success).toBe(true);
+    expect(restored.spaces.normal.sites.find((item) => item.id === 'shared-site')).toMatchObject({
+      title: 'shared-site',
+      groupId: 'target',
+      url: 'https://later.example/',
+    });
   });
 });

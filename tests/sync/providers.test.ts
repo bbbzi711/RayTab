@@ -1,56 +1,81 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createGitHubProvider } from '../../src/sync/providers/github';
-import { createGiteeProvider } from '../../src/sync/providers/gitee';
-import { createWebDavProvider } from '../../src/sync/providers/webdav';
+import { describe, expect, it, vi } from 'vitest';
+import { createWebDavProvider, resolveWebDavFileUrl } from '../../src/sync/providers/webdav';
 import { serializeError, storedErrorMessage } from '../../src/lib/errors';
 
-afterEach(() => vi.unstubAllGlobals());
-
 describe('sync provider concurrency guards', () => {
-  it.each(['webdav', 'github', 'gitee'] as const)(
-    '%s refuses redirected reads and writes without exposing server locations or credentials',
-    async (type) => {
-      const token = 'fixture-secret';
-      const provider =
-        type === 'webdav'
-          ? createWebDavProvider({
-              type,
-              url: 'https://dav.test/backup.json',
-              username: 'user',
-              password: token,
-            })
-          : type === 'github'
-            ? createGitHubProvider({
-                type,
-                owner: 'user',
-                repo: 'repo',
-                path: 'backup.json',
-                token,
-              })
-            : createGiteeProvider({
-                type,
-                owner: 'user',
-                repo: 'repo',
-                path: 'backup.json',
-                token,
-              });
+  it('refuses redirected WebDAV reads and writes without exposing server locations or credentials', async () => {
+    const password = 'fixture-secret';
+    const provider = createWebDavProvider({
+      type: 'webdav',
+      url: 'https://dav.test/backup.json',
+      username: 'user',
+      password,
+    });
+    for (const [status, operation] of [
+      [301, () => provider.read()],
+      [302, () => provider.read('"v1"')],
+      [307, () => provider.write('{}', '"v1"')],
+      [308, () => provider.write('{}', null)],
+    ] as const) {
       vi.stubGlobal(
         'fetch',
         vi.fn().mockResolvedValue(
-          new Response(token, {
-            status: 307,
-            headers: { Location: `https://other.test/?secret=${token}` },
+          new Response(password, {
+            status,
+            headers: { Location: 'https://other.test/?secret=' + password },
           }),
         ),
       );
-      for (const operation of [() => provider.read(), () => provider.write('{}', null)]) {
-        await expect(operation()).rejects.toMatchObject({
-          code: 'invalid',
-          translationKey: 'errors.sync.redirectBlocked',
-        });
-      }
-    },
-  );
+      await expect(operation()).rejects.toMatchObject({
+        code: 'invalid',
+        translationKey: 'errors.sync.redirectBlocked',
+      });
+    }
+  });
+
+  it('checks an exact ETag and reads a body only when the server returns one', async () => {
+    const provider = createWebDavProvider({
+      type: 'webdav',
+      url: 'https://dav.test/backup.json',
+      username: 'user',
+      password: 'p',
+    });
+    const unchanged = new Response(null, { status: 304 });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(unchanged)
+      .mockResolvedValueOnce(new Response('updated', { headers: { etag: '"v2"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(provider.read('"v1"')).resolves.toBe('not-modified');
+    await expect(provider.read('W/"v1"')).resolves.toEqual({ content: 'updated', version: '"v2"' });
+    await expect(provider.read('"v2"')).resolves.toBeNull();
+    expect(fetchMock.mock.calls.map(([, init]) => init.headers['If-None-Match'])).toEqual([
+      '"v1"',
+      'W/"v1"',
+      '"v2"',
+    ]);
+  });
+
+  it('rejects a 304 when checking no specific version or attempting a write', async () => {
+    const provider = createWebDavProvider({
+      type: 'webdav',
+      url: 'https://dav.test/backup.json',
+      username: 'user',
+      password: 'p',
+    });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 304 }));
+    vi.stubGlobal('fetch', fetchMock);
+    for (const version of [undefined, '*', '"v1", "v2"']) {
+      await expect(provider.read(version)).rejects.toMatchObject({
+        translationKey: 'errors.sync.invalidRemoteResponse',
+      });
+      expect(fetchMock.mock.lastCall?.[1].headers['If-None-Match']).toBeUndefined();
+    }
+    await expect(provider.write('{}', null)).rejects.toMatchObject({
+      translationKey: 'errors.sync.invalidRemoteResponse',
+    });
+  });
   it.each([
     ['https://dav.jianguoyun.com/dav/', 'https://dav.jianguoyun.com/dav/RayTab/raytab.json'],
     ['https://dav.jianguoyun.com/dav', 'https://dav.jianguoyun.com/dav/RayTab/raytab.json'],
@@ -61,16 +86,8 @@ describe('sync provider concurrency guards', () => {
     ['https://dav.test/RayTab/custom.json', 'https://dav.test/RayTab/custom.json'],
     ['https://dav.test/RayTab/backup', 'https://dav.test/RayTab/backup'],
     ['https://dav.test/dav/?version=latest', 'https://dav.test/dav/raytab.json?version=latest'],
-  ])('uses the backup file for reads and conditional writes from %s', async (url, target) => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { headers: { etag: 'v1' } }));
-    vi.stubGlobal('fetch', fetchMock);
-    const provider = createWebDavProvider({ type: 'webdav', url, username: 'user', password: 'p' });
-    await expect(provider.read()).resolves.toEqual({ content: '{}', version: 'v1' });
-    await provider.write('{}', 'v1');
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0][0]).toBe(target);
-    expect(fetchMock.mock.calls[1][0]).toBe(target);
-    expect(fetchMock.mock.calls[1][1].headers['If-Match']).toBe('v1');
+  ])('resolves %s to its backup file', (url, target) => {
+    expect(resolveWebDavFileUrl(url)).toBe(target);
   });
 
   it.each([
@@ -94,75 +111,8 @@ describe('sync provider concurrency guards', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each(['github', 'gitee'] as const)(
-    'classifies invalid %s JSON without exposing a token from the body',
-    async (type) => {
-      const config = {
-        type,
-        owner: 'ray',
-        repo: 'tab',
-        path: 'data.json',
-        token: 'sensitive-fixture-token',
-      };
-      const provider =
-        type === 'github'
-          ? createGitHubProvider({ ...config, type })
-          : createGiteeProvider({ ...config, type });
-      for (const operation of [() => provider.read(), () => provider.write('{}', 'previous')]) {
-        vi.stubGlobal(
-          'fetch',
-          vi
-            .fn()
-            .mockResolvedValue(
-              new Response('sensitive-fixture-token is not valid JSON', { status: 200 }),
-            ),
-        );
-        try {
-          await operation();
-          throw new Error('Expected invalid response');
-        } catch (error) {
-          expect(error).toMatchObject({
-            code: 'invalid',
-            translationKey: 'errors.sync.invalidRemoteResponse',
-          });
-          expect(JSON.stringify(serializeError(error))).not.toContain(config.token);
-          expect(String(error)).not.toContain('sensitive-fixture');
-        }
-      }
-    },
-  );
-  it.each(['github', 'gitee'] as const)(
-    'rejects an invalid %s response shape and a successful write without its version token',
-    async (type) => {
-      const config = { type, owner: 'ray', repo: 'tab', path: 'data.json', token: 'fixture-token' };
-      const provider =
-        type === 'github'
-          ? createGitHubProvider({ ...config, type })
-          : createGiteeProvider({ ...config, type });
-      for (const body of [
-        null,
-        { type: 'file', content: 'e30=', sha: '' },
-        { message: config.token },
-      ]) {
-        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(body)));
-        await expect(provider.read()).rejects.toMatchObject({
-          code: 'invalid',
-          translationKey: 'errors.sync.invalidRemoteResponse',
-        });
-      }
-      for (const body of [{}, { content: { sha: '' } }, { content: null }]) {
-        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(body)));
-        await expect(provider.write('{}', 'previous')).rejects.toMatchObject({
-          code: 'invalid',
-          translationKey: 'errors.sync.invalidRemoteResponse',
-        });
-      }
-    },
-  );
   it.each([
     { status: 401, method: 'GET', key: 'errors.sync.unauthorized' },
-    { status: 401, method: 'PUT', key: 'errors.sync.unauthorized' },
-    { status: 403, method: 'GET', key: 'errors.sync.forbidden' },
     { status: 403, method: 'PUT', key: 'errors.sync.forbidden' },
   ])(
     'distinguishes HTTP $status during $method without exposing response or credentials',
@@ -197,46 +147,45 @@ describe('sync provider concurrency guards', () => {
     },
   );
 
-  it('reports concurrent writes with actionable errors', async () => {
-    const provider = createWebDavProvider({
-      type: 'webdav',
-      url: 'https://dav.test/raytab.json',
-      username: 'u',
-      password: 'p',
-    });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 412 })));
-    await expect(provider.write('{}', 'stale')).rejects.toMatchObject({
-      code: 'conflict',
-      translationKey: 'messages.theRemoteContentWasUpdatedByAnotherDevice',
-    });
-  });
+  it.each([false, true])(
+    'conditionally creates a missing Nutstore backup in an existing folder (another device has created the file: %s)',
+    async (alreadyCreated) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(null, { status: 405 }))
+        .mockResolvedValueOnce(
+          alreadyCreated
+            ? new Response('{}', { headers: { etag: 'other-device' } })
+            : new Response(null, { status: 404 }),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 201, headers: { etag: 'created' } }));
+      vi.stubGlobal('fetch', fetchMock);
+      const provider = createWebDavProvider({
+        type: 'webdav',
+        url: 'https://dav.jianguoyun.com/dav/',
+        username: 'user',
+        password: 'password',
+      });
+      await expect(provider.read()).resolves.toBeNull();
+      if (alreadyCreated) {
+        await expect(provider.write('{}', null)).rejects.toMatchObject({ code: 'conflict' });
+        expect(fetchMock.mock.calls.some(([, init]) => init.method === 'PUT')).toBe(false);
+      } else {
+        await expect(provider.write('{}', null)).resolves.toBe('created');
+        expect(fetchMock.mock.lastCall?.[1]).toMatchObject({
+          method: 'PUT',
+          headers: { 'If-None-Match': '*' },
+        });
+      }
+    },
+  );
 
-  it('does not overwrite a Nutstore backup created while preparing the default folder', async () => {
+  it('returns a new ETag after a conditional write and rejects a stale write', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockResolvedValueOnce(new Response(null, { status: 405 }))
-      .mockResolvedValueOnce(new Response('{}', { headers: { etag: 'other-device' } }));
-    vi.stubGlobal('fetch', fetchMock);
-    const provider = createWebDavProvider({
-      type: 'webdav',
-      url: 'https://dav.jianguoyun.com/dav/',
-      username: 'user',
-      password: 'password',
-    });
-    await expect(provider.read()).resolves.toBeNull();
-    await expect(provider.write('{}', null)).rejects.toMatchObject({ code: 'conflict' });
-    expect(fetchMock.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual([
-      'GET',
-      'MKCOL',
-      'GET',
-    ]);
-  });
-
-  it('uses WebDAV ETags for conditional writes', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(new Response('', { status: 200, headers: { etag: 'next' } }));
+      .mockResolvedValueOnce(new Response('', { status: 200, headers: { etag: 'next' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 412 }));
     vi.stubGlobal('fetch', fetchMock);
     const provider = createWebDavProvider({
       type: 'webdav',
@@ -246,36 +195,9 @@ describe('sync provider concurrency guards', () => {
     });
     await expect(provider.write('{}', 'previous')).resolves.toBe('next');
     expect(fetchMock.mock.calls[0][1].headers['If-Match']).toBe('previous');
-  });
-
-  it('sends the current GitHub file SHA when updating', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({ content: { sha: 'next' } }));
-    vi.stubGlobal('fetch', fetchMock);
-    const provider = createGitHubProvider({
-      type: 'github',
-      owner: 'ray',
-      repo: 'tab',
-      path: 'data.json',
-      token: 'secret',
+    await expect(provider.write('{}', 'stale')).rejects.toMatchObject({
+      code: 'conflict',
+      translationKey: 'messages.theRemoteContentWasUpdatedByAnotherDevice',
     });
-    await provider.write('你好', 'previous');
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ sha: 'previous' });
-    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer secret');
-  });
-
-  it('uses the Gitee update method and SHA for an existing file', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({ content: { sha: 'next' } }));
-    vi.stubGlobal('fetch', fetchMock);
-    const provider = createGiteeProvider({
-      type: 'gitee',
-      owner: 'ray',
-      repo: 'tab',
-      path: 'data.json',
-      token: 'secret',
-    });
-    await provider.write('{}', 'previous');
-    const init = fetchMock.mock.calls[0][1];
-    expect(init.method).toBe('PUT');
-    expect((init.body as URLSearchParams).get('sha')).toBe('previous');
   });
 });

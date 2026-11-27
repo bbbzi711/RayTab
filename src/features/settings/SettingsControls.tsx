@@ -12,7 +12,6 @@ import {
 } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
-import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 import type { FieldError, UseFormRegisterReturn } from 'react-hook-form';
 
@@ -39,13 +38,13 @@ export function FormError({ error }: { error?: FieldError | { message?: string }
 
 export function SettingsSection({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <section className="settings-section grid min-w-0 gap-[9px]">
+    <section className="settings-section grid min-w-0 gap-2">
       {title && (
-        <h3 className="m-0 px-0.5 text-xs font-semibold leading-[18px] text-muted-foreground">
+        <h3 className="px-(--settings-label-inset) text-xs font-semibold leading-5 text-muted-foreground">
           {title}
         </h3>
       )}
-      <div className="settings-section-body grid min-w-0 gap-1 rounded-xl border border-(--preferences-line) bg-(--preferences-surface) px-3 py-2">
+      <div className="settings-section-body grid min-w-0 gap-1 rounded-xl border border-border bg-(--preferences-surface) px-(--settings-card-inset) py-2">
         {children}
       </div>
     </section>
@@ -55,7 +54,7 @@ export function SettingsSection({ title, children }: { title?: string; children:
 export function SettingsFilePicker({
   label,
   accept,
-  hint,
+  format,
   file,
   registration,
   disabled,
@@ -63,7 +62,7 @@ export function SettingsFilePicker({
 }: {
   label: string;
   accept: string;
-  hint: string;
+  format?: string;
   file?: FileList;
   registration: UseFormRegisterReturn;
   disabled: boolean;
@@ -71,6 +70,8 @@ export function SettingsFilePicker({
 }) {
   const { t } = useTranslation();
   const id = useId();
+  const filename = file?.[0]?.name;
+  const showFormat = format && !filename;
   return (
     <div className="settings-file-picker" data-disabled={disabled || undefined}>
       <input
@@ -79,7 +80,7 @@ export function SettingsFilePicker({
         type="file"
         accept={accept}
         aria-label={label}
-        aria-describedby={id + '-hint'}
+        aria-describedby={showFormat ? id + '-format' : undefined}
         aria-invalid={invalid}
         {...registration}
         disabled={disabled}
@@ -87,8 +88,8 @@ export function SettingsFilePicker({
       <label htmlFor={id} className="settings-file-surface">
         <FileUp size={22} aria-hidden="true" />
         <span className="settings-file-description">
-          <strong title={file?.[0]?.name}>{file?.[0]?.name || label}</strong>
-          <small id={id + '-hint'}>{hint}</small>
+          <strong title={filename}>{filename || label}</strong>
+          {showFormat && <small id={id + '-format'}>{format}</small>}
         </span>
         <span className="settings-file-action" aria-hidden="true">
           {t(file?.length ? 'settings.dataTasks.changeFile' : 'settings.dataTasks.chooseFile')}
@@ -112,9 +113,7 @@ export function Toggle({
   const id = useId();
   return (
     <div className="setting-row setting-control-row">
-      <div>
-        <label htmlFor={id}>{label}</label>
-      </div>
+      <label htmlFor={id}>{label}</label>
       <Switch
         id={id}
         className="relative after:absolute after:-inset-y-2 after:-inset-x-0.5"
@@ -148,7 +147,7 @@ export function ThemeSetting({
       }}
     >
       {(['light', 'dark', 'system'] as const).map((theme) => (
-        <Button key={theme} asChild variant="choice" size="choice">
+        <Button key={theme} asChild variant="choice" size="choice" className="justify-start">
           <ToggleGroup.Item value={theme} className="relative min-w-0">
             <span className="theme-preview" data-theme-option={theme} aria-hidden="true">
               <span className="theme-preview-rail" />
@@ -182,7 +181,6 @@ export function SettingsSelect({
   onChange,
   disabled,
   name,
-  triggerClassName,
   placeholder,
 }: {
   label: string;
@@ -191,17 +189,14 @@ export function SettingsSelect({
   onChange: (value: string) => void;
   disabled?: boolean;
   name?: string;
-  triggerClassName?: string;
   placeholder?: string;
 }) {
   const id = useId();
   return (
-    <div className="setting-row setting-control-row">
-      <div>
-        <label htmlFor={id}>{label}</label>
-      </div>
+    <div className="setting-row setting-control-row settings-select-row">
+      <label htmlFor={id}>{label}</label>
       <Select value={value} onValueChange={onChange} disabled={disabled} name={name}>
-        <SelectTrigger id={id} className={cn('min-w-0 w-32 max-w-[60%]', triggerClassName)}>
+        <SelectTrigger id={id} className="w-32 max-w-[60%]">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
@@ -237,10 +232,8 @@ export function RangeSetting({
 }) {
   const id = useId();
   return (
-    <div className="setting-range grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pb-1 pt-0.5 text-[13px]">
-      <div className="min-w-0 leading-5">
-        <label id={id}>{label}</label>
-      </div>
+    <div className="setting-range grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pt-2 text-[13px] leading-5">
+      <label id={id}>{label}</label>
       <Slider
         className="col-span-2 row-start-2"
         value={[value]}
@@ -251,7 +244,7 @@ export function RangeSetting({
         onValueCommit={([next]) => onCommit(next)}
         thumbProps={{ 'aria-labelledby': id, 'aria-valuetext': format(value) }}
       />
-      <output className="col-start-2 row-start-1 whitespace-nowrap text-right text-[11px] text-muted-foreground tabular-nums">
+      <output className="col-start-2 row-start-1 whitespace-nowrap text-right text-xs text-muted-foreground tabular-nums">
         {format(value)}
       </output>
     </div>

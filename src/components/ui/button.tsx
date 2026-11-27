@@ -34,7 +34,7 @@ const buttonVariants = cva(
         'form-action': 'h-auto min-h-8 gap-1.5 rounded-sm px-3 py-1.5 whitespace-normal text-left',
         rail: 'h-14 w-full min-w-0 flex-col gap-1 rounded-none px-1 py-1.5 text-[11px] leading-tight',
         'rail-action': 'h-11 w-full rounded-none px-1',
-        choice: 'h-auto flex-col gap-2 rounded-lg px-2 py-2.5 text-xs',
+        choice: 'h-auto flex-col gap-2 rounded-lg px-1 py-2.5 text-xs',
       },
     },
     defaultVariants: {

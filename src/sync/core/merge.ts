@@ -1,4 +1,18 @@
-import { folderSchema, normalizeUrl, siteSchema, type Site, type SpaceData } from '@/storage/model';
+import { resourceSchema } from '@/features/backup/group-codec';
+import { AppError } from '@/lib/errors';
+import {
+  folderSchema,
+  groupSchema,
+  normalizeUrl,
+  siteSchema,
+  spaceSettingsSchema,
+  type RayState,
+  type Site,
+  type SpaceData,
+  type SpaceId,
+  type SpaceSettings,
+} from '@/storage/model';
+import { applyCommand } from '@/storage/operations';
 import { reconcileMergedContainers, type MergeLocation } from '@/storage/merge-containers';
 import { z } from '@/lib/zod';
 
@@ -10,6 +24,8 @@ export const syncConflictSchema = z.object({
   local: z.unknown(),
   remote: z.unknown(),
   choice: z.enum(['local', 'remote']).optional(),
+  applied: z.literal('remote').optional(),
+  assets: z.array(resourceSchema).optional(),
 });
 export type SyncConflict = z.infer<typeof syncConflictSchema>;
 export function createSyncConflict(conflict: Omit<SyncConflict, 'key'>): SyncConflict {
@@ -137,13 +153,11 @@ export function reconcileMergeConflicts(data: SpaceData, conflicts: SyncConflict
       (conflict.entity === 'site' || conflict.entity === 'folder') &&
       (conflict.field === 'location' || conflict.field === '*'),
   );
-  const locationOf = (conflict: SyncConflict, value: unknown): MergeLocation =>
-    conflict.entity === 'site'
-      ? siteSchema.pick({ groupId: true, folderId: true, order: true }).parse(value)
-      : folderSchema.pick({ groupId: true, order: true }).parse(value);
   const reconciled = reconcileMergedContainers(
     data,
-    locationConflicts.map((conflict) => locationOf(conflict, conflict.remote)),
+    locationConflicts.map((conflict) =>
+      locationOf(conflict, conflict.applied === 'remote' ? conflict.local : conflict.remote),
+    ),
   );
   locationConflicts.forEach((conflict, index) => {
     const update = (value: unknown, location: MergeLocation) =>
@@ -157,14 +171,34 @@ export function reconcileMergeConflicts(data: SpaceData, conflicts: SyncConflict
       conflict.entity === 'site'
         ? reconciled.data.sites.find((item) => item.id === conflict.id)
         : reconciled.data.folders.find((item) => item.id === conflict.id);
-    conflict.local = update(current, locationOf(conflict, current));
-    conflict.remote = update(conflict.remote, reconciled.locations[index]);
+    const applied = conflict.applied ?? 'local';
+    const alternative = applied === 'local' ? 'remote' : 'local';
+    conflict[applied] = update(current, locationOf(conflict, current));
+    conflict[alternative] = update(conflict[alternative], reconciled.locations[index]);
   });
   return {
     data: reconciled.data,
     conflicts: retainedConflicts.filter((conflict) => !same(conflict.local, conflict.remote)),
     recovery: reconciled.recovery,
   };
+}
+
+const siteLocation = siteSchema.pick({ groupId: true, folderId: true, order: true });
+const folderLocation = folderSchema.pick({ groupId: true, order: true });
+function locationOf(conflict: SyncConflict, value: unknown): MergeLocation {
+  return (conflict.entity === 'site' ? siteLocation : folderLocation).parse(value);
+}
+
+function chooseVersion(
+  conflict: SyncConflict,
+  conflicts: SyncConflict[],
+  choose?: ChooseConflict,
+): 'local' | 'remote' {
+  const selected = choose?.(conflict);
+  if (selected) return selected;
+  if (!choose) conflict.applied = 'remote';
+  conflicts.push(conflict);
+  return conflict.applied ?? 'local';
 }
 
 function mergeRecords<T extends { id: string }>(
@@ -196,9 +230,7 @@ function mergeRecords<T extends { id: string }>(
       if (same(left, right)) result.push(left);
       else {
         const conflict = createSyncConflict({ entity, id, field: '*', local: left, remote: right });
-        const choice = choose?.(conflict);
-        if (!choice) conflicts.push(conflict);
-        result.push(choice === 'remote' ? right : left);
+        result.push(chooseVersion(conflict, conflicts, choose) === 'remote' ? right : left);
       }
       continue;
     }
@@ -248,12 +280,11 @@ function mergeRecords<T extends { id: string }>(
           entity,
           id,
           field: key,
-          local: localValue,
-          remote: remoteValue,
+          local: localValue ?? null,
+          remote: remoteValue ?? null,
         });
-        const choice = choose?.(conflict);
+        const choice = chooseVersion(conflict, conflicts, choose);
         selected = choice === 'remote' ? remoteValue : localValue;
-        if (!choice) conflicts.push(conflict);
       }
       if (key === 'location') Object.assign(merged, selected);
       else merged[key] = selected;
@@ -296,4 +327,138 @@ function mergeTombstones(base: SpaceData | undefined, local: SpaceData, remote: 
 }
 function same(a: unknown, b: unknown) {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+const searchSettings = spaceSettingsSchema.pick({ searchEngine: true, searchEngines: true });
+
+function settingsPatch(field: string, value: unknown): Partial<SpaceSettings> {
+  if (field === '*') return spaceSettingsSchema.parse(value);
+  if (field === 'searchEngines') return searchSettings.parse(value);
+  const key = spaceSettingsSchema.keyof().parse(field);
+  return { [key]: spaceSettingsSchema.shape[key].parse(value ?? undefined) };
+}
+
+export function mergeSettings(
+  base: SpaceSettings | undefined,
+  local: SpaceSettings,
+  remote: SpaceSettings,
+) {
+  const settings = { ...remote };
+  const conflicts: SyncConflict[] = [];
+  for (const key of spaceSettingsSchema.keyof().options) {
+    // The selected search engine must exist in the synchronized list.
+    if (key === 'searchEngine') continue;
+    const read = (source: SpaceSettings) =>
+      key === 'searchEngines' ? searchSettings.parse(source) : source[key];
+    const left = read(local);
+    const right = read(remote);
+    if (same(left, right)) continue;
+    if (base) {
+      const ancestor = read(base);
+      if (same(left, ancestor)) continue;
+      if (same(right, ancestor)) {
+        Object.assign(settings, settingsPatch(key, left));
+        continue;
+      }
+    }
+    conflicts.push(
+      createSyncConflict({
+        entity: 'group',
+        id: 'settings',
+        field: key,
+        local: left ?? null,
+        remote: right ?? null,
+        applied: 'remote',
+      }),
+    );
+  }
+  return { settings, conflicts };
+}
+
+function restoreLocation(
+  state: RayState,
+  spaceId: SpaceId,
+  conflict: SyncConflict,
+  value: unknown,
+) {
+  const space = state.spaces[spaceId];
+  const { data, locations } = reconcileMergedContainers(space, [locationOf(conflict, value)]);
+  state.spaces[spaceId] = data;
+  const [destination] = locations;
+  const folderId = destination.folderId ?? null;
+  const candidates = [
+    ...data.sites.filter(
+      (item) => item.groupId === destination.groupId && item.folderId === folderId,
+    ),
+    ...(folderId === null
+      ? data.folders.filter((item) => item.groupId === destination.groupId)
+      : []),
+  ]
+    .filter((item) => item.id !== conflict.id)
+    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const beforeId = candidates.find((item) => item.order >= destination.order)?.id;
+  const position = { spaceId, id: conflict.id, groupId: destination.groupId, beforeId };
+  applyCommand(
+    state,
+    conflict.entity === 'site'
+      ? { type: 'move-site', ...position, folderId }
+      : { type: 'move-folder', ...position },
+  );
+}
+
+export function applyConflictValue(
+  state: RayState,
+  spaceId: SpaceId,
+  conflict: SyncConflict,
+  value: unknown,
+) {
+  if (conflict.id === 'settings') {
+    if (spaceId === 'normal' && conflict.field === '*')
+      state.normalSettings = spaceSettingsSchema.parse(value);
+    else
+      applyCommand(state, {
+        type: 'settings',
+        spaceId,
+        patch: settingsPatch(conflict.field, value),
+      });
+    return;
+  }
+  const collection = { site: 'sites', folder: 'folders', group: 'groups' } as const;
+  const findRecord = () => {
+    const record = state.spaces[spaceId][collection[conflict.entity]].find(
+      (item) => item.id === conflict.id,
+    );
+    if (!record) throw new AppError('messages.theConflictingItemNoLongerExists');
+    return record;
+  };
+  findRecord();
+  if (conflict.field === 'location') {
+    restoreLocation(state, spaceId, conflict, value);
+    return;
+  }
+  const schema = { site: siteSchema, folder: folderSchema, group: groupSchema }[conflict.entity];
+  if (conflict.field === '*') {
+    const selected = schema.parse(value);
+    const applied = conflict.applied ? schema.parse(conflict[conflict.applied]) : undefined;
+    if (
+      conflict.entity !== 'group' &&
+      (!applied || !same(locationOf(conflict, applied), locationOf(conflict, selected)))
+    )
+      restoreLocation(state, spaceId, conflict, selected);
+    const record = findRecord();
+    for (const key of schema.keyof().options) {
+      if (['id', 'updatedAt', 'changeId'].includes(key)) continue;
+      if (conflict.entity !== 'group' && ['groupId', 'folderId', 'order'].includes(key)) continue;
+      const selectedValue = Reflect.get(selected, key);
+      if (!applied || !same(selectedValue, Reflect.get(applied, key)))
+        Reflect.set(record, key, selectedValue);
+    }
+  } else {
+    const key = schema.keyof().parse(conflict.field);
+    const fields: Record<string, z.ZodType> = schema.shape;
+    Reflect.set(findRecord(), key, fields[key].parse(value ?? undefined));
+  }
+  const record = findRecord();
+  record.updatedAt = Math.max(Date.now(), record.updatedAt + 1);
+  record.changeId = crypto.randomUUID();
 }
