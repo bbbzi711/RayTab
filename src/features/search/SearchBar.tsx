@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 
 const searchActionClass =
-  'rounded-full text-[color:var(--home-search-color,var(--surface-muted))] hover:bg-[var(--search-action-hover)] hover:text-[color:var(--surface-text)]';
+  'rounded-full text-[color:var(--search-text)] hover:bg-[var(--search-action-hover)] hover:text-[color:var(--surface-text)]';
 
 export function SearchBar({ spaceId }: { spaceId: SpaceId }) {
   const { t } = useTranslation();
@@ -145,7 +145,7 @@ export function SearchBar({ spaceId }: { spaceId: SpaceId }) {
         name="q"
         aria-label={t('messages.searchQuery')}
         placeholder={t('messages.searchTheWeb')}
-        className="h-full flex-1 rounded-none border-0 bg-transparent px-2.25 text-[color:var(--home-search-color,inherit)] placeholder:text-[color:color-mix(in_srgb,currentColor_58%,transparent)] focus-visible:ring-0"
+        className="h-full flex-1 rounded-none border-0 bg-transparent px-2.25 text-inherit placeholder:text-[color:color-mix(in_srgb,currentColor_62%,transparent)] focus-visible:ring-0"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         autoComplete="off"
@@ -171,9 +171,9 @@ export function SearchBar({ spaceId }: { spaceId: SpaceId }) {
         <Button
           type="submit"
           aria-label={t('messages.search')}
-          variant="secondary"
+          variant="ghost"
           size="icon"
-          className="rounded-full"
+          className={searchActionClass}
         >
           <ArrowRight className="ui-icon-action" aria-hidden="true" />
         </Button>

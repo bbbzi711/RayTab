@@ -66,7 +66,7 @@ export const Clock = memo(function Clock({
           className={cn(
             'tabular-nums drop-shadow-[0_2px_16px_rgba(0,0,0,0.35)] text-[var(--home-clock-color,#fff)] leading-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
             compact
-              ? 'text-[47px]/[1.1] sm:text-[62px]/[1.1] mb-3 font-light tracking-tight'
+              ? 'text-[47px]/[1.1] sm:text-[60px]/[1.1] mb-2.5 font-light tracking-tight'
               : 'text-[68px] sm:text-[76px] leading-[76px] mb-2 font-light tracking-tight',
           )}
           dateTime={now.toISOString()}
@@ -77,8 +77,8 @@ export const Clock = memo(function Clock({
       {(showDate || showLunar) && (
         <p
           className={cn(
-            'flex items-center justify-center gap-2.5 font-normal text-[var(--home-date-color,#fff)] opacity-85 drop-shadow-[0_1px_6px_rgba(0,0,0,0.3)] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
-            compact ? 'text-[11px] sm:text-[12px] opacity-75' : 'text-[13px] sm:text-[14px]',
+            'flex items-center justify-center gap-2.5 font-medium text-[var(--home-date-color,#fff)] opacity-95 drop-shadow-[0_1px_6px_rgba(0,0,0,0.3)] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
+            compact ? 'text-[13px] sm:text-sm' : 'text-[13px] sm:text-[14px]',
           )}
         >
           {showDate && (
@@ -92,7 +92,7 @@ export const Clock = memo(function Clock({
         </p>
       )}
       {showGreeting && (
-        <p className="mt-3 text-sm text-[var(--home-greeting-color,#fff)] drop-shadow-sm">
+        <p className="mt-2 text-xs font-normal opacity-90 text-[var(--home-greeting-color,#fff)] drop-shadow-sm">
           {greeting(now, t)}
         </p>
       )}

@@ -292,7 +292,7 @@ export default function SettingsPanel({
           <span>RayTab</span>
         </div>
         <div className="settings-heading">
-          <h1 className="text-base font-semibold leading-6">
+          <h1 className="text-base font-semibold leading-5 tracking-tight">
             <span className="sr-only">{t('settings.title')} · </span>
             {t('settings.tabs.' + activeTab)}
           </h1>
@@ -453,7 +453,7 @@ export default function SettingsPanel({
                     type="button"
                     variant={showBookmarkImport ? 'secondary' : 'outline'}
                     size="form-action"
-                    className="text-center"
+                    className="justify-self-end text-center"
                     disabled={busy}
                     aria-expanded={showBookmarkImport}
                     aria-controls="group-bookmark-import"
@@ -513,7 +513,7 @@ export default function SettingsPanel({
                           type="button"
                           variant={showPasswordForms ? 'secondary' : 'outline'}
                           size="form-action"
-                          className="text-center"
+                          className="justify-self-end text-center"
                           aria-expanded={showPasswordForms}
                           aria-controls="group-password-forms"
                           onClick={() => setShowPasswordForms(!showPasswordForms)}

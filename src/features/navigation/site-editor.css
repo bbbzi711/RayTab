@@ -21,21 +21,22 @@
   overscroll-behavior: contain;
 }
 .site-edit-preview-stage {
+  --editor-preview-size: 64px;
   display: grid;
-  width: 56px;
-  height: 56px;
+  width: var(--editor-preview-size);
+  height: var(--editor-preview-size);
   place-items: center;
 }
 .site-edit-preview-stage .icon-frame--preview {
-  --site-icon-size: 56px;
-  width: 56px;
-  height: 56px;
+  --site-icon-size: var(--editor-preview-size);
+  width: var(--site-icon-size);
+  height: var(--site-icon-size);
   margin: 0;
   box-shadow: none;
 }
 .site-edit-preview-stage:has(.site-edit-preview-empty) {
   border: 1px solid var(--preferences-line);
-  border-radius: 12px;
+  border-radius: var(--site-icon-radius);
   background: var(--preferences-field);
 }
 .site-edit-preview-empty {
@@ -47,7 +48,7 @@
   min-width: 0;
 }
 .site-edit-controls {
-  gap: 14px;
+  gap: 16px;
 }
 .site-edit-information {
   gap: 12px;
@@ -74,7 +75,7 @@
     'preview actions';
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 6px 12px;
+  gap: 8px 14px;
 }
 .site-edit-preview {
   grid-area: preview;
@@ -148,7 +149,7 @@
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 .site-edit-color,
 .site-edit-auto-color,

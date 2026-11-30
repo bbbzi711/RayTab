@@ -222,7 +222,7 @@ export function FolderModalDropTargets({
         className={cn(
           'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border cursor-default',
           isOutOver
-            ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+            ? 'bg-accent border-ring text-accent-foreground'
             : 'bg-black/10 dark:bg-white/10 border-transparent text-foreground/80',
         )}
       >
@@ -256,7 +256,7 @@ function ModalGroupDropItem({ group }: { group: GroupLabel }) {
       className={cn(
         'flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs transition-colors border cursor-default',
         isOver
-          ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+          ? 'bg-accent border-ring text-accent-foreground'
           : 'bg-black/5 dark:bg-white/10 border-transparent text-foreground/70',
       )}
     >

@@ -530,7 +530,11 @@ export function SiteEditor({ site, spaceId, groupId, folderId, onClose }: SiteEd
               >
                 <div className="site-edit-icon-workspace">
                   <aside className="site-edit-preview" aria-label={t('navigation.iconPreview')}>
-                    <div className="site-edit-preview-stage" aria-busy={fetching}>
+                    <div
+                      className="site-edit-preview-stage"
+                      style={{ '--site-icon-radius': `${settings.iconRadius}%` } as CSSProperties}
+                      aria-busy={fetching}
+                    >
                       {fetching && !selectedResourceId ? (
                         <LoaderCircle
                           className="site-edit-preview-empty spin"
@@ -548,7 +552,6 @@ export function SiteEditor({ site, spaceId, groupId, folderId, onClose }: SiteEd
                             selectedImageSource ? previewUrls[selectedImageSource] : undefined
                           }
                           size="preview"
-                          radius={settings.iconRadius}
                         />
                       )}
                     </div>

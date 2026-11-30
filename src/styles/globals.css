@@ -20,29 +20,6 @@
   animation-duration: 0s !important;
 }
 
-.background-dawn {
-  background-image:
-    radial-gradient(ellipse at 88% 3%, #ad8a69 0%, transparent 48%),
-    radial-gradient(ellipse at 4% 94%, #53755a 0%, transparent 55%),
-    linear-gradient(130deg, #233e42, #536059);
-}
-.background-forest {
-  background-image:
-    radial-gradient(ellipse at 90% 0, #879576, transparent 65%),
-    linear-gradient(145deg, #163e39, #42624f);
-}
-.background-night {
-  background-image:
-    radial-gradient(ellipse at 78% 5%, #535778, transparent 55%),
-    linear-gradient(135deg, #152530, #28313e);
-}
-.background-solid {
-  background-image: none;
-}
-.is-dragging {
-  opacity: 0.65;
-}
-
 @theme {
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
@@ -133,10 +110,11 @@
 
   --toolbar-surface: rgba(15, 23, 42, 0.65);
   --toolbar-text: #ffffff;
-  --search-surface: color-mix(in srgb, var(--preferences-surface) 72%, transparent);
-  --search-surface-hover: color-mix(in srgb, var(--preferences-surface) 80%, transparent);
-  --search-surface-focus: color-mix(in srgb, var(--preferences-surface) 88%, transparent);
-  --search-border: var(--surface-divider);
+  --search-surface: color-mix(in srgb, var(--preferences-surface) 56%, transparent);
+  --search-surface-hover: color-mix(in srgb, var(--preferences-surface) 65%, transparent);
+  --search-surface-focus: color-mix(in srgb, var(--preferences-surface) 78%, transparent);
+  --search-border: color-mix(in srgb, var(--preferences-text) 18%, transparent);
+  --search-highlight: rgb(255 255 255 / 42%);
   --search-border-focus: var(--preferences-accent);
   --search-text: var(--preferences-text);
   --search-action-hover: var(--preferences-selection);
@@ -215,6 +193,10 @@
 
     --toolbar-surface: rgba(15, 23, 42, 0.82);
     --toolbar-text: #f8fafc;
+    --search-surface: color-mix(in srgb, var(--preferences-surface) 74%, transparent);
+    --search-surface-hover: color-mix(in srgb, var(--preferences-surface) 80%, transparent);
+    --search-surface-focus: color-mix(in srgb, var(--preferences-surface) 88%, transparent);
+    --search-highlight: rgb(255 255 255 / 12%);
     --search-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
 
     --search-shadow-focus: 0 14px 38px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(255, 255, 255, 0.12);
@@ -256,12 +238,6 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
-}
-.no-scrollbar {
-  scrollbar-width: none;
-}
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
 }
 @layer base {
   body {
@@ -373,7 +349,7 @@
   );
 }
 .icon-frame--preview.site-icon-frame--text {
-  --site-icon-size: 72px;
+  --site-icon-size: var(--editor-preview-size, 72px);
 }
 .icon-frame__image {
   width: 100%;
@@ -424,9 +400,12 @@
   padding: 0 10px;
   border: 1px solid var(--search-border);
   border-radius: var(--radius-panel);
-  background: var(--search-surface);
+  background-color: var(--search-surface);
+  background-image: linear-gradient(170deg, var(--search-highlight), transparent 60%);
   color: var(--search-text);
-  box-shadow: var(--search-shadow);
+  box-shadow:
+    inset 0 1px var(--search-highlight),
+    var(--search-shadow);
   backdrop-filter: blur(20px) saturate(135%);
   transition:
     background var(--motion-standard) var(--ease-standard),
@@ -434,78 +413,19 @@
     box-shadow var(--motion-standard) var(--ease-standard);
 }
 .search-shell:hover {
-  background: var(--search-surface-hover);
+  background-color: var(--search-surface-hover);
 }
 .search-shell:focus-within {
   border-color: var(--search-border-focus);
-  background: var(--search-surface-focus);
-  box-shadow: var(--search-shadow-focus);
+  background-color: var(--search-surface-focus);
+  box-shadow:
+    inset 0 1px var(--search-highlight),
+    var(--search-shadow-focus);
 }
 /* Tooltip positioning wrappers must not intercept adjacent controls. Menus stay interactive. */
 [data-radix-popper-content-wrapper]:has(> [data-slot='tooltip-content']) {
   pointer-events: none;
 }
-.home-mode-toggle {
-  position: fixed;
-  top: 24px;
-  right: 24px;
-  z-index: 30;
-  display: grid;
-  width: 46px;
-  height: 46px;
-  place-items: center;
-  border: 1px solid #ffffff2e;
-  border-radius: 15px;
-  background: #15252373;
-  color: #ffffffc7;
-  box-shadow: 0 12px 32px #07110f2b;
-  backdrop-filter: blur(20px) saturate(125%);
-  transition:
-    background 160ms ease,
-    transform 160ms ease;
-}
-.home-mode-toggle:hover {
-  background: #ffffff1c;
-  color: #fff;
-  transform: translateY(-1px);
-}
-
-.notice {
-  position: fixed;
-  bottom: 28px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 100;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 9999px;
-  padding: 10px 20px;
-  background: rgba(15, 23, 42, 0.82);
-  color: #ffffff;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(24px) saturate(140%);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  max-width: calc(100vw - 32px);
-  font-size: 13px;
-  font-weight: 500;
-}
-.notice button {
-  display: grid;
-  min-width: 24px;
-  height: 24px;
-  place-items: center;
-  border-radius: 9999px;
-  color: rgba(255, 255, 255, 0.7);
-  transition:
-    color 150ms ease,
-    background-color 150ms ease;
-}
-.notice button:hover {
-  background: rgba(255, 255, 255, 0.15);
-  color: #fff;
-}
-
 /* Sonner Toast Notification Styling */
 [data-sonner-toaster] {
   z-index: 9999 !important;
@@ -606,11 +526,12 @@
 }
 .add-site-card {
   background: transparent;
-  color: rgba(255, 255, 255, 0.62);
+  --add-site-ink: var(--home-cards-color, #fff);
+  color: color-mix(in srgb, var(--add-site-ink) 86%, transparent);
 }
 .add-site-card:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  background: color-mix(in srgb, var(--add-site-ink) 8%, transparent);
+  color: var(--add-site-ink);
 }
 .add-site-icon {
   display: flex;
@@ -618,25 +539,19 @@
   height: var(--site-icon-size, 48px);
   align-items: center;
   justify-content: center;
-  border: 1px dashed rgba(255, 255, 255, 0.38);
+  border: 1px dashed color-mix(in srgb, var(--add-site-ink) 52%, transparent);
   border-radius: var(--site-icon-radius, 24%);
-  background: rgba(255, 255, 255, 0.04);
+  background: color-mix(in srgb, var(--add-site-ink) 5%, transparent);
   transition:
     background var(--motion-standard) var(--ease-standard),
     transform var(--motion-standard) var(--ease-standard);
 }
 .add-site-card:hover .add-site-icon {
-  background: rgba(255, 255, 255, 0.18);
+  background: color-mix(in srgb, var(--add-site-ink) 14%, transparent);
   transform: scale(1.04);
 }
 .folder-dialog .add-site-card {
-  color: var(--dialog-muted);
-}
-.folder-dialog .add-site-card:hover,
-.folder-dialog .add-site-icon {
-  color: var(--dialog-text);
-  border-color: var(--dialog-inner-border);
-  background: var(--dialog-control-surface);
+  --add-site-ink: var(--dialog-text);
 }
 .folder-dialog .site-card-main:not([aria-pressed]):focus-visible {
   outline-color: var(--color-ring, #0ea5e9);
@@ -716,22 +631,11 @@
 }
 
 @media (max-width: 640px) {
-  .navigation-shell {
-    padding: 17px;
-    border-radius: 18px;
-  }
   .icon-frame--site,
   .folder-preview,
   .add-site-icon {
     width: min(var(--site-icon-size, 48px), 100%);
     height: auto;
     aspect-ratio: 1;
-  }
-  .site-copy small,
-  .site-open {
-    display: none;
-  }
-  .site-menu {
-    opacity: 1;
   }
 }

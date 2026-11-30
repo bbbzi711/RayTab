@@ -45,7 +45,7 @@ export function SiteTitle({ title }: { title: string }) {
   return (
     <span className="w-full mt-1.5 px-0.5 overflow-hidden">
       <span
-        className="block text-xs font-medium truncate leading-tight drop-shadow-xs"
+        className="block text-xs font-medium truncate leading-tight text-shadow-[0_1px_3px_rgb(0_0_0/0.35)]"
         title={title}
       >
         {title}
