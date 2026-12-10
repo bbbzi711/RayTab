@@ -118,9 +118,6 @@
   align-items: center;
   gap: 6px 8px;
 }
-.site-edit-text-row .form-error {
-  grid-column: 1 / -1;
-}
 .site-edit-color-field {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -130,6 +127,7 @@
 .site-edit-color-field > span {
   margin-top: 6px;
 }
+.site-edit-text-row .form-error,
 .site-edit-color-field .form-error {
   grid-column: 1 / -1;
 }

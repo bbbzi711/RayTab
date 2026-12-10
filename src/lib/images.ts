@@ -1,15 +1,5 @@
 import { AppError } from '@/lib/errors';
 import { validateSvgImage } from '@/lib/svg';
-const ALLOWED_TYPES = [
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/x-icon',
-  'image/vnd.microsoft.icon',
-  'image/svg+xml',
-  'image/gif',
-];
-
 type Drawable = {
   width: number;
   height: number;
@@ -46,8 +36,8 @@ async function isAnimatedIcon(file: Blob) {
 }
 
 export function validateImageFile(file: Blob) {
-  const isAllowed = ALLOWED_TYPES.includes(file.type) || file.type.startsWith('image/');
-  if (!isAllowed) throw new AppError('messages.chooseAValidImageFilePngJpegWebpIcoOrSvg');
+  if (!file.type.startsWith('image/'))
+    throw new AppError('messages.chooseAValidImageFilePngJpegWebpIcoOrSvg');
   if (file.size > 10 * 1024 * 1024) throw new AppError('messages.imagesCannotExceed10Mb');
 }
 

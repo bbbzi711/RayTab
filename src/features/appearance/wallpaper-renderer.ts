@@ -4,9 +4,6 @@ import type { WallpaperDisplay } from './wallpaper-source';
 import { resolveHomeTextColors } from './text-colors';
 import { DEFAULT_WALLPAPER_URL, gradientPresets, bingDailyUrl } from './wallpapers';
 
-let generation = 0;
-let requestedSource: string | undefined;
-let requestedVersion: string | undefined;
 let loaded:
   | {
       source: string;
@@ -16,8 +13,9 @@ let loaded:
       image: HTMLImageElement;
     }
   | undefined;
-let pending: AbortController | undefined;
-let pendingTask: Promise<void> | undefined;
+let pending:
+  | { source: string; resourceVersion: string; controller: AbortController; task: Promise<void> }
+  | undefined;
 let background: HTMLDivElement | undefined;
 
 export class WallpaperCacheError extends Error {}
@@ -36,9 +34,8 @@ function layers() {
   background.append(imageLayer, overlayLayer);
   document.body.prepend(background);
   window.addEventListener('pagehide', () => {
-    pending?.abort();
+    pending?.controller.abort();
     clearImage();
-    requestedSource = undefined;
   });
   return background;
 }
@@ -93,6 +90,14 @@ function rememberColor(source: string, color: string) {
 }
 
 async function saveCache(cache: WallpaperCache) {
+  try {
+    await persistCache(cache);
+  } catch {
+    throw new WallpaperCacheError('wallpaper-cache');
+  }
+}
+
+async function persistCache(cache: WallpaperCache) {
   // Previews never enter the startup cache.
   if (!rememberColor(cache.source, cache.color)) return;
   const db = await openRayDatabase();
@@ -163,42 +168,27 @@ async function localImage(display: WallpaperDisplay, allowPrevious = false) {
   const db = await openRayDatabase();
   try {
     const cache = await db.get('wallpapers', 'current');
-    const color = cache?.source === display.source ? cache.color : display.color;
+    const matching = cache?.source === display.source ? cache : undefined;
     const blob = display.resourceId
       ? await db.get('resources', display.resourceId)
-      : cache?.source === display.source
-        ? cache.blob
-        : undefined;
-    return blob
-      ? {
-          source: display.source,
-          color,
-          blob,
-          fetchedAt: cache?.source === display.source ? cache.fetchedAt : 0,
-        }
-      : allowPrevious && cache?.blob
-        ? cache
-        : undefined;
+      : matching?.blob;
+    if (blob)
+      return {
+        source: display.source,
+        color: matching?.color ?? display.color,
+        blob,
+        fetchedAt: matching?.fetchedAt ?? 0,
+      };
+    if (allowPrevious && cache?.blob) return cache;
   } finally {
     db.close();
   }
 }
 
-export function displayWallpaper(
+export async function displayWallpaper(
   display: WallpaperDisplay,
   localOnly = false,
   resourceVersion = '0:0',
-) {
-  const task = renderWallpaper(display, localOnly, resourceVersion);
-  if (pending && requestedSource === display.source && requestedVersion === resourceVersion)
-    pendingTask = task;
-  return task;
-}
-
-async function renderWallpaper(
-  display: WallpaperDisplay,
-  localOnly: boolean,
-  resourceVersion: string,
 ) {
   layers();
   const color =
@@ -214,20 +204,18 @@ async function renderWallpaper(
   style.setProperty('--wallpaper-gradient', gradient ?? 'none');
   style.setProperty('--wallpaper-shade', `rgba(0,0,0,${display.overlay})`);
   if (!display.resourceId && !display.remoteUrl) {
-    generation++;
-    pending?.abort();
+    pending?.controller.abort();
     clearImage();
     setWallpaperColor(color, gradient);
-    requestedSource = undefined;
     return;
   }
   if (
-    requestedSource === display.source &&
-    requestedVersion === resourceVersion &&
-    pending &&
-    !pending.signal.aborted
+    pending?.source === display.source &&
+    pending.resourceVersion === resourceVersion &&
+    !pending.controller.signal.aborted
   )
-    return pendingTask;
+    return pending.task;
+  pending?.controller.abort();
   if (
     loaded?.source === display.source &&
     (!display.resourceId || loaded.resourceVersion === resourceVersion) &&
@@ -235,19 +223,25 @@ async function renderWallpaper(
       new Date(loaded.cache.fetchedAt).toDateString() === new Date().toDateString())
   ) {
     setWallpaperColor(loaded.cache.color);
-    try {
-      await saveCache(loaded.cache);
-    } catch {
-      throw new WallpaperCacheError('wallpaper-cache');
-    }
-    return;
+    return saveCache(loaded.cache);
   }
-  const request = ++generation;
-  pending?.abort();
   const controller = new AbortController();
-  pending = controller;
-  requestedSource = display.source;
-  requestedVersion = resourceVersion;
+  const task = loadImage(display, resourceVersion, localOnly, Boolean(fallback), controller.signal);
+  pending = { source: display.source, resourceVersion, controller, task };
+  try {
+    await task;
+  } finally {
+    if (pending?.controller === controller) pending = undefined;
+  }
+}
+
+async function loadImage(
+  display: WallpaperDisplay,
+  resourceVersion: string,
+  localOnly: boolean,
+  defaultPhoto: boolean,
+  signal: AbortSignal,
+) {
   let candidate: string | undefined;
   let loadingDefaultPhoto = false;
   try {
@@ -260,7 +254,7 @@ async function renderWallpaper(
     )
       cache = undefined;
     if (!cache && localOnly) return;
-    loadingDefaultPhoto = Boolean(fallback);
+    loadingDefaultPhoto = defaultPhoto;
     if (!cache) {
       let blob: Blob | undefined;
       if (display.resourceId) {
@@ -271,7 +265,7 @@ async function renderWallpaper(
         const response = await fetch(display.remoteUrl, {
           credentials: 'omit',
           referrerPolicy: 'no-referrer',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
         });
         if (!response.ok) throw new Error(`wallpaper-http:${response.status}`);
         blob = await response.blob();
@@ -280,10 +274,10 @@ async function renderWallpaper(
         throw new Error('wallpaper-resource');
       cache = { source: display.source, color: display.color, blob, fetchedAt: Date.now() };
     }
-    if (request !== generation || controller.signal.aborted) return;
+    if (signal.aborted) return;
     candidate = URL.createObjectURL(cache.blob!);
-    const image = await decode(candidate, controller.signal);
-    if (request !== generation || controller.signal.aborted) return;
+    const image = await decode(candidate, signal);
+    if (signal.aborted) return;
     cache.color = averageColor(image, cache.color);
     loadingDefaultPhoto = false;
     const previous = loaded;
@@ -295,27 +289,16 @@ async function renderWallpaper(
       cache: { ...cache, blob: cache.source.startsWith('resource:') ? undefined : cache.blob },
     };
     candidate = undefined;
+    const style = document.documentElement.style;
     style.setProperty('--wallpaper-photo', `url("${loaded.url}")`);
     style.setProperty('--wallpaper-gradient', 'none');
     setWallpaperColor(cache.color);
     // Uploaded wallpapers already live in resources: cache their color, never duplicate the image.
     if (previous) requestAnimationFrame(() => URL.revokeObjectURL(previous.url));
-    if (!localOnly) {
-      try {
-        await saveCache(loaded.cache);
-      } catch {
-        throw new WallpaperCacheError('wallpaper-cache');
-      }
-    }
+    if (!localOnly) await saveCache(loaded.cache);
   } catch (error) {
-    if (request === generation && !controller.signal.aborted && !loadingDefaultPhoto) throw error;
+    if (!signal.aborted && !loadingDefaultPhoto) throw error;
   } finally {
     if (candidate) URL.revokeObjectURL(candidate);
-    if (pending === controller) {
-      pending = undefined;
-      pendingTask = undefined;
-      requestedSource = undefined;
-      requestedVersion = undefined;
-    }
   }
 }

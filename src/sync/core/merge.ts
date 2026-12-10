@@ -1,6 +1,8 @@
 import { resourceSchema } from '@/features/backup/backup';
 import { AppError } from '@/lib/errors';
 import {
+  containerItems,
+  byOrder,
   folderSchema,
   groupSchema,
   normalizeUrl,
@@ -356,16 +358,9 @@ function restoreLocation(state: RayState, conflict: SyncConflict, value: unknown
   state.data = data;
   const [destination] = locations;
   const folderId = destination.folderId ?? null;
-  const candidates = [
-    ...data.sites.filter(
-      (item) => item.groupId === destination.groupId && item.folderId === folderId,
-    ),
-    ...(folderId === null
-      ? data.folders.filter((item) => item.groupId === destination.groupId)
-      : []),
-  ]
+  const candidates = containerItems(data, { groupId: destination.groupId, folderId })
     .filter((item) => item.id !== conflict.id)
-    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    .sort(byOrder);
   const beforeId = candidates.find((item) => item.order >= destination.order)?.id;
   const position = { id: conflict.id, groupId: destination.groupId, beforeId };
   applyCommand(

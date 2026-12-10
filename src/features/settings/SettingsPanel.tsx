@@ -10,18 +10,18 @@ import {
   type Ref,
 } from 'react';
 import { ChevronDown, Cloud, LayoutGrid, Palette, SlidersHorizontal, X } from 'lucide-react';
-import { ToggleGroup } from 'radix-ui';
 import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { RayTabMark } from '@/components/ui/raytab-mark';
-import { useConfirm } from '@/components/ui/confirm-dialog';
+import { useDiscardChanges } from '@/components/ui/confirm-dialog';
 import { selectEffectiveSettings, useRayTabStore } from '@/storage/store';
 import { errorMessage } from '@/lib/errors';
 import type { SpaceSettings } from '@/storage/model';
 import { SearchEngineSettings } from './SettingsForms';
 import {
+  SegmentedSetting,
   RangeSetting,
   SettingsSection,
   SettingsSelect,
@@ -46,11 +46,7 @@ const tabIcons = {
   data: Cloud,
 };
 
-const radiusPresets = [
-  ['square', 12],
-  ['rounded', 24],
-  ['circle', 50],
-] as const;
+const radiusPresets = { square: 12, rounded: 24, circle: 50 };
 
 export type SettingsHandle = { canClose: () => Promise<boolean> };
 
@@ -82,7 +78,7 @@ export default function SettingsPanel({
   const [failedPatch, setFailedPatch] = useState<Partial<SpaceSettings>>({});
   const [hasSaved, setHasSaved] = useState(false);
   const queue = useRef<Promise<void>>(Promise.resolve());
-  const [confirm, confirmation] = useConfirm();
+  const [discard, confirmation] = useDiscardChanges('settings');
   const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const hasDraft = Object.values(drafts).some((draft) => draft.dirty);
   const busy = saving || Object.values(drafts).some((draft) => draft.busy);
@@ -126,21 +122,17 @@ export default function SettingsPanel({
       const persist = () => dispatch({ type: 'settings', patch }, assets);
       const operation = queue.current.then(persist, persist);
       queue.current = operation;
+      const remaining = (current: Partial<SpaceSettings>) =>
+        Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch)));
       try {
         await operation;
         clearPreview(patch);
-        setFailedPatch((current) =>
-          Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch))),
-        );
+        setFailedPatch(remaining);
         setFailure(undefined);
         setHasSaved(true);
       } catch (reason) {
         setFailure(errorMessage(reason));
-        setFailedPatch((current) =>
-          retryable
-            ? { ...current, ...patch }
-            : Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch))),
-        );
+        setFailedPatch((current) => (retryable ? { ...current, ...patch } : remaining(current)));
         throw reason;
       } finally {
         if (queue.current === operation) setSaving(false);
@@ -161,16 +153,7 @@ export default function SettingsPanel({
     }
     const unsavedPreview = useRayTabStore.getState().settingsPreview;
     if (hasDraft || unsavedPreview) {
-      if (
-        !(await confirm({
-          title: t('settings.discardTitle'),
-          description: t('settings.discardDescription'),
-          confirmText: t('settings.discard'),
-          cancelText: t('settings.keepEditing'),
-          variant: 'destructive',
-        }))
-      )
-        return false;
+      if (!(await discard())) return false;
     }
     clearPreview();
     return true;
@@ -229,9 +212,7 @@ export default function SettingsPanel({
     if (pending)
       for (const key of Object.keys(patch) as (keyof SpaceSettings)[])
         if (key in pending) Object.assign(patch, { [key]: pending[key] });
-    void persistSettings(patch, undefined, true).catch((reason: unknown) =>
-      toast.error(errorMessage(reason)),
-    );
+    update(patch);
   };
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
@@ -385,81 +366,33 @@ export default function SettingsPanel({
                   onPreview={(value) => previewSettings(iconSizePatch(value))}
                   onCommit={(value) => update(iconSizePatch(value))}
                 />
-                <div className="grid gap-2 py-2">
-                  <span className="text-[13px] font-[450]">{t('settings.fields.iconRadius')}</span>
-                  <ToggleGroup.Root
-                    type="multiple"
-                    orientation="horizontal"
-                    className="settings-segmented grid-cols-3"
-                    aria-label={t('settings.fields.iconRadius')}
-                    value={[activeRadiusPreset]}
-                    onValueChange={(next) => {
-                      const selected = next.at(-1);
-                      const match = radiusPresets.find(([key]) => key === selected);
-                      if (match) update({ iconRadius: match[1] });
-                    }}
-                  >
-                    {radiusPresets.map(([key]) => (
-                      <ToggleGroup.Item key={key} value={key} className="settings-segmented-item">
-                        {t('settings.iconRadiusPresets.' + key)}
-                      </ToggleGroup.Item>
-                    ))}
-                  </ToggleGroup.Root>
-                </div>
+                <SegmentedSetting
+                  label={t('settings.fields.iconRadius')}
+                  value={activeRadiusPreset}
+                  options={['square', 'rounded', 'circle'] as const}
+                  text={(key) => t('settings.iconRadiusPresets.' + key)}
+                  onChange={(key) => update({ iconRadius: radiusPresets[key] })}
+                />
                 {numberRange('maxCardsPerRow', 4, 12, 1)}
                 {toggle('showSiteTitle')}
               </SettingsSection>
 
               <SettingsSection title={t('settings.sections.clock')}>
-                <div className="grid gap-2 py-2">
-                  <span className="text-[13px] font-[450]">{t('settings.sidebar')}</span>
-                  <ToggleGroup.Root
-                    type="multiple"
-                    orientation="horizontal"
-                    className="settings-segmented grid-cols-3"
-                    aria-label={t('settings.sidebar')}
-                    value={[settings.sidebarMode]}
-                    onValueChange={(next) => {
-                      const selected = next.at(-1);
-                      if (selected)
-                        update({ sidebarMode: selected as SpaceSettings['sidebarMode'] });
-                    }}
-                  >
-                    {(['always', 'auto', 'hidden'] as const).map((mode) => (
-                      <ToggleGroup.Item key={mode} value={mode} className="settings-segmented-item">
-                        {t('settings.sidebarModes.' + mode)}
-                      </ToggleGroup.Item>
-                    ))}
-                  </ToggleGroup.Root>
-                </div>
+                <SegmentedSetting
+                  label={t('settings.sidebar')}
+                  value={settings.sidebarMode}
+                  options={['always', 'auto', 'hidden'] as const}
+                  text={(mode) => t('settings.sidebarModes.' + mode)}
+                  onChange={(sidebarMode) => update({ sidebarMode })}
+                />
                 {settings.sidebarMode !== 'hidden' && (
-                  <div className="grid gap-2 py-2">
-                    <span className="text-[13px] font-[450]">{t('settings.sidebarPosition')}</span>
-                    <ToggleGroup.Root
-                      type="multiple"
-                      orientation="horizontal"
-                      className="settings-segmented grid-cols-3"
-                      aria-label={t('settings.sidebarPosition')}
-                      value={[settings.sidebarPosition]}
-                      onValueChange={(next) => {
-                        const selected = next.at(-1);
-                        if (selected)
-                          update({
-                            sidebarPosition: selected as SpaceSettings['sidebarPosition'],
-                          });
-                      }}
-                    >
-                      {(['left', 'center', 'right'] as const).map((position) => (
-                        <ToggleGroup.Item
-                          key={position}
-                          value={position}
-                          className="settings-segmented-item"
-                        >
-                          {t('settings.sidebarPositions.' + position)}
-                        </ToggleGroup.Item>
-                      ))}
-                    </ToggleGroup.Root>
-                  </div>
+                  <SegmentedSetting
+                    label={t('settings.sidebarPosition')}
+                    value={settings.sidebarPosition}
+                    options={['left', 'center', 'right'] as const}
+                    text={(position) => t('settings.sidebarPositions.' + position)}
+                    onChange={(sidebarPosition) => update({ sidebarPosition })}
+                  />
                 )}
                 {toggle('showSearch')}
                 {toggle('showClock')}
@@ -485,7 +418,7 @@ export default function SettingsPanel({
                   ['zh-CN', '简体中文'],
                   ['en', 'English'],
                 ]}
-                onChange={(value) => update({ language: value as SpaceSettings['language'] })}
+                onChange={(language) => update({ language })}
               />
               {toggle('openInNewTab')}
               <div className="border-t border-[var(--glass-card-border)]">

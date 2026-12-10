@@ -1,15 +1,23 @@
-import type { SpaceData } from '@/storage/model';
+import { byOrder, containerItems, type SpaceData } from '@/storage/model';
 import type { Command } from '@/storage/operations';
 
 export type NavigationDrag = { type: 'site' | 'folder'; id: string };
+export function parseDragId(
+  value: string,
+): NavigationDrag | { type: 'group'; id: string } | undefined {
+  const separator = value.indexOf(':');
+  if (separator < 0) return;
+  const type = value.slice(0, separator);
+  const id = value.slice(separator + 1);
+  if (type === 'group-sort') return { type: 'group', id };
+  if (type === 'folder' || type === 'site') return { type, id };
+}
+
 export type NavigationDrop =
   | { type: 'site-center'; siteId: string }
   | { type: 'item'; id: string }
   | { type: 'folder-center'; folderId: string }
   | { type: 'container'; groupId: string; folderId: string | null };
-
-const byOrder = (a: { order: number; id: string }, b: { order: number; id: string }) =>
-  a.order - b.order || a.id.localeCompare(b.id);
 
 export function navigationDropCommand(
   space: SpaceData,
@@ -62,10 +70,7 @@ export function navigationDropCommand(
     beforeId = target.id;
     const movingFolderId = 'folderId' in moving ? moving.folderId : null;
     if (moving.groupId === groupId && movingFolderId === folderId) {
-      const siblings = [
-        ...space.sites.filter((site) => site.groupId === groupId && site.folderId === folderId),
-        ...(folderId === null ? space.folders.filter((folder) => folder.groupId === groupId) : []),
-      ].sort(byOrder);
+      const siblings = containerItems(space, { groupId, folderId }).sort(byOrder);
       const from = siblings.findIndex((item) => item.id === moving.id);
       const to = siblings.findIndex((item) => item.id === target.id);
       if (from < to) beforeId = siblings[to + 1]?.id;

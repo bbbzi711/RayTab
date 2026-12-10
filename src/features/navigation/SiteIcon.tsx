@@ -66,7 +66,6 @@ export function SiteIcon({
       }}
     >
       <IconArtwork
-        glass={false}
         identity={`${imageUrl ?? site.url}/${foreground}/${hasImage}/${site.icon.source}`}
         normalize={site.icon.source === 'auto' && site.icon.fit !== 'original'}
       >

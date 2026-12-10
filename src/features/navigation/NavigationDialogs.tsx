@@ -26,11 +26,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useConfirm } from '@/components/ui/confirm-dialog';
+import { useDiscardChanges } from '@/components/ui/confirm-dialog';
 import { errorMessage } from '@/lib/errors';
 import { groupIcons } from './group-icons';
 import { groupIconSchema, type GroupIconName, type Group, type Folder } from '@/storage/model';
-import { destinationSchema, nameSchema, type Destination } from './navigation-form-schemas';
+import {
+  destinationOptions,
+  destinationSchema,
+  nameSchema,
+  type Destination,
+} from './navigation-form-schemas';
 
 export function DestinationSelect({
   groups,
@@ -46,53 +51,39 @@ export function DestinationSelect({
   folders: Folder[];
   value: Destination;
   onChange: (value: Destination) => void;
-  onBlur?: () => void;
   name?: string;
   inputRef?: Ref<HTMLButtonElement>;
   disabled?: boolean;
   id?: string;
 }) {
-  const destinations = groups.flatMap((group) => [
-    { groupId: group.id, folderId: null },
-    ...folders
-      .filter((folder) => folder.groupId === group.id)
-      .map((folder) => ({ groupId: group.id, folderId: folder.id })),
-  ]);
+  const options = destinationOptions(groups, folders);
   return (
     <Select
       name={name}
       value={JSON.stringify(value)}
       disabled={disabled || !groups.length}
-      onValueChange={(next) => {
-        const selected = destinations.find((item) => JSON.stringify(item) === next);
-        if (selected) onChange(selected);
+      onValueChange={(encoded) => {
+        const selected = options
+          .flatMap(({ root, children }) => [root, ...children])
+          .find((option) => option.value === encoded);
+        if (selected) onChange(selected.destination);
       }}
     >
       <SelectTrigger id={id} ref={inputRef} className="w-full">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {groups.map((group) => {
-          const groupFolders = folders
-            .filter((folder) => folder.groupId === group.id)
-            .sort((a, b) => a.order - b.order);
-          return (
-            <SelectGroup key={group.id}>
-              {groupFolders.length > 0 && <SelectLabel>{group.name}</SelectLabel>}
-              <SelectItem value={JSON.stringify({ groupId: group.id, folderId: null })}>
-                {group.name}
+        {options.map(({ group, root, children }) => (
+          <SelectGroup key={group.id}>
+            {children.length > 0 && <SelectLabel>{group.name}</SelectLabel>}
+            <SelectItem value={root.value}>{root.name}</SelectItem>
+            {children.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {group.name} / {option.name}
               </SelectItem>
-              {groupFolders.map((folder) => (
-                <SelectItem
-                  key={folder.id}
-                  value={JSON.stringify({ groupId: group.id, folderId: folder.id })}
-                >
-                  {group.name} / {folder.name}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          );
-        })}
+            ))}
+          </SelectGroup>
+        ))}
       </SelectContent>
     </Select>
   );
@@ -190,7 +181,7 @@ export function NameDialog({
   const { t } = useTranslation();
   const dialog = useDialogExit(onClose);
   const id = useId();
-  const [confirm, confirmDialog] = useConfirm();
+  const [discard, confirmDialog] = useDiscardChanges('navigation');
   const { control, register, handleSubmit, setError, formState } = useForm<
     z.infer<typeof nameSchema>
   >({
@@ -200,17 +191,7 @@ export function NameDialog({
   const { isSubmitting, isDirty, errors } = formState;
   const requestClose = async () => {
     if (isSubmitting) return;
-    if (
-      isDirty &&
-      !(await confirm({
-        title: t('messages.discardUnsavedChanges'),
-        description: t('messages.yourChangesWillNotBeSaved'),
-        confirmText: t('messages.discardChanges'),
-        cancelText: t('messages.keepEditing'),
-        variant: 'destructive',
-      }))
-    )
-      return;
+    if (isDirty && !(await discard())) return;
     dialog.close();
   };
   const form = (
@@ -346,70 +327,42 @@ export function NameDialog({
   );
 }
 
-export interface MoveDialogProps {
-  groups: Group[];
-  folders: Folder[];
-  initialGroupId: string;
-  initialFolderId?: string | null;
-  allowFolders?: boolean;
-  excludeGroupId?: string;
-  title: string;
-  description?: string;
-  confirmLabel?: string;
-  destructive?: boolean;
-  onMove: (groupId: string, folderId: string | null) => Promise<boolean | 'cancelled'>;
-  onClose: () => void;
-}
-
-export function MoveDialog({
+export function DeleteGroupDialog({
   groups,
-  folders,
   initialGroupId,
-  initialFolderId = null,
-  allowFolders = true,
-  excludeGroupId,
-  title,
-  description,
-  confirmLabel,
-  destructive = false,
+  group,
   onMove,
   onClose,
-}: MoveDialogProps) {
+}: {
+  groups: Group[];
+  group: Group;
+  initialGroupId: string;
+  onMove: (destinationGroupId: string) => Promise<void>;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const dialog = useDialogExit(onClose);
   const id = useId();
-  const validGroups = groups
-    .filter((group) => group.id !== excludeGroupId)
-    .sort((a, b) => a.order - b.order);
   const schema = z.object({
     location: destinationSchema.refine(
-      (value) =>
-        validGroups.some((group) => group.id === value.groupId) &&
-        (value.folderId === null ||
-          (allowFolders &&
-            folders.some(
-              (folder) => folder.id === value.folderId && folder.groupId === value.groupId,
-            ))),
+      (value) => value.folderId === null && groups.some((group) => group.id === value.groupId),
       'navigation.chooseLocation',
     ),
   });
-  const initialLocation = {
-    groupId:
-      validGroups.find((group) => group.id === initialGroupId)?.id ?? validGroups[0]?.id ?? '',
-    folderId: allowFolders ? initialFolderId : null,
-  };
-  const { control, handleSubmit, setError, watch, formState } = useForm<z.infer<typeof schema>>({
+  const {
+    control,
+    handleSubmit,
+    setError,
+    formState: { isSubmitting, errors },
+  } = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
     defaultValues: {
-      location: initialLocation,
+      location: {
+        groupId: groups.find((group) => group.id === initialGroupId)?.id ?? groups[0]?.id ?? '',
+        folderId: null,
+      },
     },
   });
-  const { isSubmitting, errors } = formState;
-  const location = watch('location');
-  const unchanged =
-    !destructive &&
-    location.groupId === initialLocation.groupId &&
-    location.folderId === initialLocation.folderId;
   const requestClose = () => {
     if (isSubmitting) return;
     dialog.close();
@@ -421,14 +374,12 @@ export function MoveDialog({
         onCloseAutoFocus={dialog.afterExit}
         closeLabel={t('messages.close')}
         showCloseButton={!isSubmitting}
-        {...(!description ? { 'aria-describedby': undefined } : {})}
       >
         <form
           onSubmit={handleSubmit(async ({ location }) => {
             try {
-              const moved = await onMove(location.groupId, location.folderId);
-              if (moved === 'cancelled') return;
-              if (moved) toast.success(t(destructive ? 'messages.deleted' : 'navigation.moved'));
+              await onMove(location.groupId);
+              toast.success(t('messages.deleted'));
               dialog.close();
             } catch (reason) {
               setError('root', { message: errorMessage(reason) });
@@ -438,8 +389,10 @@ export function MoveDialog({
           noValidate
         >
           <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            {description && <DialogDescription>{description}</DialogDescription>}
+            <DialogTitle>{t('navigation.deleteNamedGroup', { name: group.name })}</DialogTitle>
+            <DialogDescription>
+              {t('messages.chooseAGroupToReceiveAllSitesAndFolders')}
+            </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
             <Label htmlFor={id}>{t('messages.saveTo')}</Label>
@@ -449,11 +402,10 @@ export function MoveDialog({
               render={({ field }) => (
                 <DestinationSelect
                   id={id}
-                  groups={validGroups}
-                  folders={allowFolders ? folders : []}
+                  groups={groups}
+                  folders={[]}
                   value={field.value}
                   onChange={field.onChange}
-                  onBlur={field.onBlur}
                   name={field.name}
                   inputRef={field.ref}
                   disabled={isSubmitting}
@@ -480,12 +432,8 @@ export function MoveDialog({
             >
               {t('messages.cancel')}
             </Button>
-            <Button
-              type="submit"
-              variant={destructive ? 'destructive' : 'default'}
-              disabled={isSubmitting || !validGroups.length || unchanged}
-            >
-              {confirmLabel ?? t('messages.save')}
+            <Button type="submit" variant="destructive" disabled={isSubmitting || !groups.length}>
+              {t('messages.deleteAndMoveContents')}
             </Button>
           </DialogFooter>
         </form>

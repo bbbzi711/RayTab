@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, FileUp } from 'lucide-react';
 import { ToggleGroup } from 'radix-ui';
 import { Button } from '@/components/ui/button';
@@ -15,11 +15,54 @@ import { Switch } from '@/components/ui/switch';
 import { useTranslation } from 'react-i18next';
 import type { FieldError, UseFormRegisterReturn } from 'react-hook-form';
 
+import { z } from '@/lib/zod';
+import { errorMessage } from '@/lib/errors';
+
+export const fileListSchema = z.custom<FileList>(
+  (value) => typeof FileList !== 'undefined' && value instanceof FileList,
+);
+export function usePreviewOperation(onError: (message: string) => void) {
+  const version = useRef(0);
+  useEffect(
+    () => () => {
+      version.current++;
+    },
+    [],
+  );
+  return async (operation: (isCurrent: () => boolean) => Promise<void>) => {
+    const startedAt = version.current;
+    const isCurrent = () => startedAt === version.current;
+    try {
+      await operation(isCurrent);
+    } catch (reason) {
+      if (isCurrent()) onError(errorMessage(reason));
+    }
+  };
+}
+
 export type DraftReporter = (id: string, dirty: boolean, busy: boolean) => void;
 
 export function useDraftStatus(id: string, dirty: boolean, busy: boolean, report?: DraftReporter) {
   useEffect(() => report?.(id, dirty, busy), [id, dirty, busy, report]);
   useEffect(() => () => report?.(id, false, false), [id, report]);
+}
+
+/** Keep a second click from starting work before React renders the busy state. */
+export function useSettingsAction<Action extends string>() {
+  const running = useRef(false);
+  const [pending, setPending] = useState<Action>();
+  async function run(action: Action, perform: () => Promise<void>) {
+    if (running.current) return;
+    running.current = true;
+    setPending(action);
+    try {
+      await perform();
+    } finally {
+      running.current = false;
+      setPending(undefined);
+    }
+  }
+  return { pending, run };
 }
 
 export function FormError({ error }: { error?: FieldError | { message?: string } }) {
@@ -177,7 +220,44 @@ export function ThemeSetting({
   );
 }
 
-export function SettingsSelect({
+export function SegmentedSetting<T extends string>({
+  label,
+  value,
+  options,
+  text,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly T[];
+  text: (option: T) => string;
+  onChange: (option: T) => void;
+}) {
+  return (
+    <div className="grid gap-2 py-2">
+      <span className="text-[13px] font-[450]">{label}</span>
+      <ToggleGroup.Root
+        type="multiple"
+        orientation="horizontal"
+        className="settings-segmented grid-cols-3"
+        aria-label={label}
+        value={[value]}
+        onValueChange={(next) => {
+          const selected = options.find((option) => option === next.at(-1));
+          if (selected) onChange(selected);
+        }}
+      >
+        {options.map((option) => (
+          <ToggleGroup.Item key={option} value={option} className="settings-segmented-item">
+            {text(option)}
+          </ToggleGroup.Item>
+        ))}
+      </ToggleGroup.Root>
+    </div>
+  );
+}
+
+export function SettingsSelect<T extends string>({
   label,
   value,
   options,
@@ -187,9 +267,9 @@ export function SettingsSelect({
   placeholder,
 }: {
   label: string;
-  value: string;
-  options: readonly (readonly [string, string])[];
-  onChange: (value: string) => void;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
   disabled?: boolean;
   name?: string;
   placeholder?: string;
@@ -198,7 +278,15 @@ export function SettingsSelect({
   return (
     <div className="setting-row setting-control-row settings-select-row">
       <label htmlFor={id}>{label}</label>
-      <Select value={value} onValueChange={onChange} disabled={disabled} name={name}>
+      <Select
+        value={value}
+        onValueChange={(next) => {
+          const option = options.find(([value]) => value === next);
+          if (option) onChange(option[0]);
+        }}
+        disabled={disabled}
+        name={name}
+      >
         <SelectTrigger id={id} className="w-32 max-w-[60%]">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>

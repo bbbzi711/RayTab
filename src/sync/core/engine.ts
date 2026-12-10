@@ -9,14 +9,9 @@ import {
   decodeResources,
 } from '@/features/backup/backup';
 import { repository } from '@/storage/repository';
-import {
-  siteSchema,
-  siteIconSchema,
-  siteIconBackgroundSchema,
-  spaceSettingsSchema,
-  spaceResourceIds,
-} from '@/storage/model';
-import { upgradeSettings, upgradeV4Site } from '@/storage/upgrade-local';
+import { spaceResourceIds } from '@/storage/model';
+import { upgradeSyncStatus, isCurrentConflict, type SyncStatus } from './status';
+export type { SyncStatus } from './status';
 import { conflictResourceId } from './conflict-assets';
 import type { ContainerRecovery } from '@/storage/merge-containers';
 import {
@@ -24,7 +19,6 @@ import {
   mergeSettings,
   mergeSpaceData,
   reconcileMergeConflicts,
-  createSyncConflict,
   syncConflictSchema,
   type SyncConflict,
 } from './merge';
@@ -44,44 +38,10 @@ const storedSyncSetupSchema = z
   .union([storedSyncConfigSchema, z.object({ needsWebDavMigration: z.literal(true) })])
   .optional();
 export type SyncConfig = z.infer<typeof storedSyncConfigSchema>;
-export type SyncStatus = {
-  schemaVersion: 1;
-  recovery?: ContainerRecovery;
-  lastSuccess?: string;
-  lastError?: StoredError | string;
-  conflicts: SyncConflict[];
-  retryCount?: number;
-  nextRetryAt?: string;
-};
 const CONFIG_KEY = 'raytab-sync-config';
 const BASELINE_KEY = 'raytab-sync-baseline';
 const STATUS_KEY = 'raytab-sync-status';
 const SYNC_LOCK = 'raytab-sync';
-const storedErrorSchema = z.object({
-  code: z.string(),
-  values: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
-  detail: z.string().optional(),
-});
-const legacyConflictSchema = syncConflictSchema.omit({ key: true });
-const statusFields = {
-  recovery: z
-    .object({
-      groupId: z.string().min(1),
-      sites: z.number().int().nonnegative(),
-      folders: z.number().int().nonnegative(),
-      createdGroup: z.boolean(),
-    })
-    .optional(),
-  lastSuccess: z.string().optional(),
-  lastError: z.union([storedErrorSchema, z.string()]).optional(),
-  retryCount: z.number().int().nonnegative().optional(),
-  nextRetryAt: z.string().optional(),
-};
-const syncStatusSchema = z.object({
-  schemaVersion: z.literal(1),
-  ...statusFields,
-  conflicts: z.array(syncConflictSchema),
-});
 const recoveryCopyId = syncConflictSchema
   .pick({ applied: true, key: true, id: true, field: true })
   .required();
@@ -227,75 +187,6 @@ async function readSyncStatus(): Promise<SyncStatus> {
   return upgradeSyncStatus((await browser.storage.local.get(STATUS_KEY))[STATUS_KEY]);
 }
 
-function upgradeSyncStatus(value: unknown): SyncStatus {
-  if (value === undefined) return { schemaVersion: 1, conflicts: [] };
-  const legacy =
-    typeof value === 'object' && value !== null && 'schemaVersion' in value
-      ? syncStatusSchema.parse(value)
-      : z.object({ ...statusFields, conflicts: z.array(legacyConflictSchema) }).parse(value);
-  return {
-    ...legacy,
-    schemaVersion: 1,
-    conflicts: legacy.conflicts.filter(isCurrentConflict).map((conflict) => {
-      if (conflict.id === 'settings' && conflict.field === '*') {
-        const upgrade = (settings: unknown) => spaceSettingsSchema.parse(upgradeSettings(settings));
-        return createSyncConflict({
-          ...conflict,
-          local: upgrade(conflict.local),
-          remote: upgrade(conflict.remote),
-        });
-      }
-      if (conflict.entity === 'site' && conflict.field === 'iconId') {
-        const upgrade = (id: unknown) =>
-          siteIconSchema.parse(id ? { source: 'resource', resourceId: id } : { source: 'auto' });
-        return createSyncConflict({
-          ...conflict,
-          field: 'icon',
-          local: upgrade(conflict.local),
-          remote: upgrade(conflict.remote),
-        });
-      }
-      if (conflict.entity === 'site' && conflict.field === 'color') {
-        const upgrade = (color: unknown) =>
-          siteIconBackgroundSchema.parse({ mode: 'color', color });
-        return createSyncConflict({
-          ...conflict,
-          field: 'iconBackground',
-          local: upgrade(conflict.local),
-          remote: upgrade(conflict.remote),
-        });
-      }
-      if (conflict.entity === 'site' && conflict.field === 'icon')
-        return createSyncConflict({
-          ...conflict,
-          local: siteIconSchema.parse(conflict.local),
-          remote: siteIconSchema.parse(conflict.remote),
-        });
-      if (conflict.entity === 'site' && conflict.field === '*') {
-        const upgrade = (site: unknown) => {
-          const current = siteSchema.safeParse(site);
-          return current.success ? current.data : upgradeV4Site(site);
-        };
-        return createSyncConflict({
-          ...conflict,
-          local: upgrade(conflict.local),
-          remote: upgrade(conflict.remote),
-        });
-      }
-      return createSyncConflict(conflict);
-    }),
-  };
-}
-
-function isCurrentConflict(conflict: Pick<SyncConflict, 'id' | 'field'>) {
-  return (
-    conflict.id !== 'private-space' &&
-    !['protected-group', 'protected-settings', 'hidden', 'manualIconFetchOnly'].includes(
-      conflict.field,
-    )
-  );
-}
-
 async function loadBaseline() {
   const raw = (await browser.storage.local.get(BASELINE_KEY))[BASELINE_KEY];
   if (raw == null) return undefined;
@@ -388,14 +279,13 @@ async function synchronizeUnlocked(
       if (!unchanged || !saved.version)
         throw new AppError('messages.theRemoteContentWasUpdatedByAnotherDevice');
       await assertLocalRevision(snapshot.state.revision);
-      const conflicts = await saveSuccess(
+      return await saveSuccess(
         saved.document,
         saved.version,
         target,
         snapshot.state.revision,
         previousStatus.conflicts,
       );
-      return { document: saved.document, conflicts };
     }
     if (!remoteFile && mode === 'pull')
       throw new AppError('messages.thereIsNoRemoteBackupToRestore');
@@ -404,8 +294,7 @@ async function synchronizeUnlocked(
     local ??= await createBackup(snapshot.state, snapshot.resources);
     if (eligible && remote?.payload && sameBackupContent(local, remote)) {
       await assertLocalRevision(revision);
-      const conflicts = await saveSuccess(remote, remoteFile!.version, target, revision);
-      return { document: remote, conflicts };
+      return await saveSuccess(remote, remoteFile!.version, target, revision);
     }
     if (!remote || mode === 'push') {
       await assertLocalRevision(revision);
@@ -414,15 +303,13 @@ async function synchronizeUnlocked(
         remoteFile?.version ?? null,
       );
       await assertLocalRevision(revision);
-      const conflicts = await saveSuccess(local, version, target, revision);
-      return { document: local, conflicts };
+      return await saveSuccess(local, version, target, revision);
     }
     if (!remote.payload) throw new AppError('messages.noCompatibleBackupData');
     if (mode === 'pull') {
       const restored = restoreBackup(snapshot.state, remote, 'replace');
       const state = await repository.restore(restored.state, restored.resources, revision);
-      const conflicts = await saveSuccess(remote, remoteFile!.version, target, state.revision);
-      return { document: remote, conflicts };
+      return await saveSuccess(remote, remoteFile!.version, target, state.revision);
     }
     const baseline = saved?.document;
     const merged = mergeSpaceData(baseline?.payload?.data, local.payload.data, remote.payload.data);
@@ -450,7 +337,7 @@ async function synchronizeUnlocked(
       ...previousConflicts.filter((item) => !item.applied),
       ...newConflicts,
     ]);
-    let conflicts = reconciled.conflicts;
+    const conflicts = reconciled.conflicts;
     const recovery = merged.recovery ?? reconciled.recovery;
     const resources = new Map(
       [...remote.payload.resources, ...local.payload.resources].map((asset) => [asset.id, asset]),
@@ -482,8 +369,15 @@ async function synchronizeUnlocked(
       });
     }
     const state = await repository.restore(restored.state, restored.resources, revision);
-    conflicts = await saveSuccess(document, version, target, state.revision, conflicts, recovery);
-    return { document, conflicts, recovery };
+    const result = await saveSuccess(
+      document,
+      version,
+      target,
+      state.revision,
+      conflicts,
+      recovery,
+    );
+    return { ...result, recovery };
   } catch (error) {
     const previous = await readSyncStatus();
     const retryCount = Math.min((previous.retryCount ?? 0) + 1, 8);
@@ -582,7 +476,7 @@ async function saveSuccess(
     [BASELINE_KEY]: { document: encodeBackup(document), version, verified: { target, revision } },
     [STATUS_KEY]: successfulStatus(conflicts, retainedRecovery),
   });
-  return conflicts;
+  return { document, conflicts };
 }
 function mergeConflictHistory(previous: SyncConflict[], incoming: SyncConflict[]) {
   const items = new Map(previous.map((item) => [item.key, item]));

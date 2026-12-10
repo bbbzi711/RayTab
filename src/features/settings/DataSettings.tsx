@@ -1,19 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Controller, useForm, useWatch } from 'react-hook-form';
+import { useMemo, useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from '@/lib/zod';
 import { useTranslation } from 'react-i18next';
-import { emptyGroup, listGroups } from '@/storage/model';
+import { listGroups } from '@/storage/model';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { useConfirm } from '@/components/ui/confirm-dialog';
-import {
-  backupSchema,
-  createBackup,
-  encodeBackup,
-  parseBackup,
-  restoreBackup,
-} from '@/features/backup/backup';
+import { BackupRestore } from './BackupRestore';
+import { createBackup, encodeBackup } from '@/features/backup/backup';
 import {
   deduplicateBookmarks,
   parseBookmarkHtml,
@@ -24,6 +18,9 @@ import { repository } from '@/storage/repository';
 import { errorMessage } from '@/lib/errors';
 import {
   FormError,
+  useSettingsAction,
+  usePreviewOperation,
+  fileListSchema,
   SettingsFilePicker,
   SettingsSection,
   SettingsSelect,
@@ -32,9 +29,6 @@ import {
 } from './SettingsControls';
 import './data-settings.css';
 
-const fileListSchema = z.custom<FileList>(
-  (value) => typeof FileList !== 'undefined' && value instanceof FileList,
-);
 const candidateSchema = z.object({
   title: z.string(),
   url: z.string(),
@@ -43,8 +37,7 @@ const candidateSchema = z.object({
 });
 export const bookmarkImportSchema = z
   .object({
-    action: z.enum(['preview', 'import']),
-    source: z.enum(['browser', 'file']),
+    action: z.enum(['file', 'browser', 'import']),
     file: fileListSchema.optional(),
     items: z.array(candidateSchema),
     duplicateMode: z.enum(['skip-url', 'keep-all']),
@@ -52,38 +45,11 @@ export const bookmarkImportSchema = z
     groupId: z.string().min(1, 'settings.required'),
   })
   .superRefine((value, ctx) => {
-    if (value.action === 'preview' && value.source === 'file' && !value.file?.length)
+    if (value.action === 'file' && !value.file?.length)
       ctx.addIssue({ code: 'custom', path: ['file'], message: 'settings.chooseBookmarkFile' });
     if (value.action === 'import' && !value.items.length)
       ctx.addIssue({ code: 'custom', path: ['items'], message: 'settings.noBookmarks' });
   });
-const restoreSchema = z
-  .object({
-    action: z.enum(['preview', 'restore']),
-    file: fileListSchema.optional(),
-    document: backupSchema.optional(),
-    mode: z.enum(['merge', 'replace']),
-  })
-  .superRefine((value, ctx) => {
-    if (value.action === 'preview' && !value.file?.length)
-      ctx.addIssue({ code: 'custom', path: ['file'], message: 'settings.chooseBackupFile' });
-    if (value.action === 'restore' && !value.document)
-      ctx.addIssue({ code: 'custom', path: ['document'], message: 'settings.chooseBackupFile' });
-  });
-function useOperationBoundary() {
-  const version = useRef(0);
-  useEffect(
-    () => () => {
-      version.current++;
-    },
-    [],
-  );
-  return () => {
-    const startedAt = version.current;
-    return () => startedAt === version.current;
-  };
-}
-
 export function DataSettings({
   report,
   disabled,
@@ -94,16 +60,15 @@ export function DataSettings({
   cloudRestore: { available: boolean; run: () => void; hint?: string };
 }) {
   const { t } = useTranslation();
-  const [exporting, setExporting] = useState(false);
+  const exporting = useSettingsAction<'export'>();
   const [exportError, setExportError] = useState<string>();
-  useDraftStatus('backup-export', false, exporting, report);
+  useDraftStatus('backup-export', false, Boolean(exporting.pending), report);
   const [task, setTask] = useState<'import' | 'export' | 'restore'>();
   const [openedImport, setOpenedImport] = useState(false);
   const [showLocalRestore, setShowLocalRestore] = useState(false);
 
   async function exportBackup() {
     setTask('export');
-    setExporting(true);
     setExportError(undefined);
     try {
       const { state, resources } = await repository.snapshot();
@@ -114,8 +79,6 @@ export function DataSettings({
       );
     } catch (reason) {
       setExportError(errorMessage(reason));
-    } finally {
-      setExporting(false);
     }
   }
   return (
@@ -157,8 +120,8 @@ export function DataSettings({
                 type="button"
                 size="form-action"
                 variant="outline"
-                disabled={disabled || exporting}
-                onClick={exportBackup}
+                disabled={disabled || Boolean(exporting.pending)}
+                onClick={() => void exporting.run('export', exportBackup)}
               >
                 {t('settings.exportAction')}
               </Button>
@@ -242,8 +205,7 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
   const selectedGroup = state.local.activeGroup;
   const activeGroup = groups.find((group) => group.id === selectedGroup)?.id ?? groups[0]?.id ?? '';
   const defaults = {
-    action: 'preview' as const,
-    source: 'file' as const,
+    action: 'file' as const,
     file: undefined,
     items: [],
     duplicateMode: 'skip-url' as const,
@@ -255,10 +217,7 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
     defaultValues: defaults,
   });
   const { isSubmitting, errors } = form.formState;
-  const [items, duplicateMode, organizeMode, file, targetId] = useWatch({
-    control: form.control,
-    name: ['items', 'duplicateMode', 'organizeMode', 'file', 'groupId'],
-  });
+  const { items, duplicateMode, organizeMode, file, groupId: targetId } = form.watch();
   useDraftStatus('bookmark-import', Boolean(file?.length || items.length), isSubmitting, report);
   const target = groups.find((group) => group.id === targetId);
   const targetSites = target && state.data.sites;
@@ -275,13 +234,12 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
     form.resetField('file');
     form.reset(defaults);
   }
-  const operationBoundary = useOperationBoundary();
-  const submit = form.handleSubmit(async (values) => {
-    const isCurrent = operationBoundary();
-    try {
-      if (values.action === 'preview') {
+  const previewOperation = usePreviewOperation((message) => form.setError('root', { message }));
+  const submit = form.handleSubmit((values) =>
+    previewOperation(async (isCurrent) => {
+      if (values.action !== 'import') {
         const parsed =
-          values.source === 'browser'
+          values.action === 'browser'
             ? await readBrowserBookmarks()
             : parseBookmarkHtml(await values.file![0].text());
         if (!isCurrent()) return;
@@ -301,10 +259,8 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
       if (!isCurrent()) return;
       clearImport();
       toast.success(t('settings.bookmarksImported', { count: candidates.length }));
-    } catch (reason) {
-      if (isCurrent()) form.setError('root', { message: errorMessage(reason) });
-    }
-  });
+    }),
+  );
   return (
     <form className="settings-form grid min-w-0 gap-3.5 text-sm" noValidate onSubmit={submit}>
       <SettingsFilePicker
@@ -323,10 +279,7 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
           type="submit"
           size="form-action"
           disabled={isSubmitting}
-          onClick={() => {
-            form.setValue('source', 'file');
-            form.setValue('action', 'preview');
-          }}
+          onClick={() => form.setValue('action', 'file')}
         >
           {t('settings.previewFile')}
         </Button>
@@ -335,10 +288,7 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
           variant="outline"
           size="form-action"
           disabled={isSubmitting || typeof browser === 'undefined' || !browser.permissions?.request}
-          onClick={() => {
-            form.setValue('source', 'browser');
-            form.setValue('action', 'preview');
-          }}
+          onClick={() => form.setValue('action', 'browser')}
         >
           {t('settings.readBookmarks')}
         </Button>
@@ -346,50 +296,32 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
       {items.length > 0 && (
         <div className="data-preview">
           <div className="data-preview-options">
-            <Controller
-              control={form.control}
-              name="organizeMode"
-              render={({ field }) => (
-                <SettingsSelect
-                  label={t('settings.organize')}
-                  value={field.value}
-                  options={[
-                    ['flat', t('settings.flat')],
-                    ['folders', t('settings.keepFolders')],
-                  ]}
-                  onChange={field.onChange}
-                  disabled={isSubmitting}
-                />
-              )}
+            <SettingsSelect
+              label={t('settings.organize')}
+              value={organizeMode}
+              options={[
+                ['flat', t('settings.flat')],
+                ['folders', t('settings.keepFolders')],
+              ]}
+              onChange={(value) => form.setValue('organizeMode', value, { shouldDirty: true })}
+              disabled={isSubmitting}
             />
-            <Controller
-              control={form.control}
-              name="duplicateMode"
-              render={({ field }) => (
-                <SettingsSelect
-                  label={t('settings.duplicates')}
-                  value={field.value}
-                  options={[
-                    ['skip-url', t('settings.skipDuplicates')],
-                    ['keep-all', t('settings.keepAll')],
-                  ]}
-                  onChange={field.onChange}
-                  disabled={isSubmitting}
-                />
-              )}
+            <SettingsSelect
+              label={t('settings.duplicates')}
+              value={duplicateMode}
+              options={[
+                ['skip-url', t('settings.skipDuplicates')],
+                ['keep-all', t('settings.keepAll')],
+              ]}
+              onChange={(value) => form.setValue('duplicateMode', value, { shouldDirty: true })}
+              disabled={isSubmitting}
             />
-            <Controller
-              control={form.control}
-              name="groupId"
-              render={({ field }) => (
-                <SettingsSelect
-                  label={t('settings.targetGroup')}
-                  value={field.value}
-                  options={groups.map((group) => [group.id, group.name])}
-                  onChange={field.onChange}
-                  disabled={isSubmitting}
-                />
-              )}
+            <SettingsSelect
+              label={t('settings.targetGroup')}
+              value={targetId}
+              options={groups.map((group) => [group.id, group.name])}
+              onChange={(value) => form.setValue('groupId', value, { shouldDirty: true })}
+              disabled={isSubmitting}
             />
           </div>
           <div className="data-preview-content">
@@ -434,168 +366,6 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
   );
 }
 
-function BackupRestore({ report }: { report: DraftReporter }) {
-  const { t } = useTranslation();
-  const refresh = useRayTabStore((store) => store.refresh);
-  const [confirm, confirmation] = useConfirm();
-  const defaults = {
-    action: 'preview' as const,
-    file: undefined,
-    document: undefined,
-    mode: 'replace' as const,
-  };
-  const form = useForm<z.input<typeof restoreSchema>, unknown, z.output<typeof restoreSchema>>({
-    resolver: zodResolver(restoreSchema),
-    defaultValues: defaults,
-  });
-  const { isSubmitting, errors } = form.formState;
-  const [backup, mode, file] = useWatch({
-    control: form.control,
-    name: ['document', 'mode', 'file'],
-  });
-  const data = backup?.payload?.data;
-  useDraftStatus('backup-restore', Boolean(file?.length || backup), isSubmitting, report);
-  function clearRestore() {
-    form.resetField('file');
-    form.reset(defaults);
-  }
-  const operationBoundary = useOperationBoundary();
-  return (
-    <form
-      className="settings-form grid min-w-0 gap-3.5 text-sm"
-      noValidate
-      onSubmit={form.handleSubmit(async (values) => {
-        const isCurrent = operationBoundary();
-        try {
-          if (values.action === 'preview') {
-            form.setValue('document', undefined);
-            const document = parseBackup(await values.file![0].text());
-            if (!isCurrent()) return;
-            form.setValue('document', document, {
-              shouldDirty: true,
-            });
-            form.clearErrors();
-            return;
-          }
-          if (!values.document) return;
-          if (
-            values.mode === 'replace' &&
-            !(await confirm({
-              title: t('settings.replaceTitle'),
-              description: t('settings.replaceHelp'),
-              confirmText: t('settings.replaceRestore'),
-              cancelText: t('settings.cancel'),
-              variant: 'destructive',
-            }))
-          )
-            return;
-          if (!isCurrent()) return;
-          const current = await repository.read();
-          if (!isCurrent()) return;
-          const result = restoreBackup(current, values.document, values.mode);
-          await repository.restore(result.state, result.resources, current.revision);
-          await refresh();
-          clearRestore();
-          toast.success(t('settings.backupRestored'));
-          if (!isCurrent()) return;
-          const { recovery } = result;
-          if (recovery) {
-            toast.info(
-              t('settings.syncRecovered', {
-                sites: recovery.sites,
-                folders: recovery.folders,
-                group:
-                  result.state.data.groups.find((group) => group.id === recovery.groupId)?.name ??
-                  'Recovered',
-              }),
-            );
-          }
-        } catch (reason) {
-          if (isCurrent()) form.setError('root', { message: errorMessage(reason) });
-        }
-      })}
-    >
-      <SettingsFilePicker
-        label={t('settings.backupFile')}
-        format="JSON"
-        file={file}
-        accept="application/json,.json"
-        registration={form.register('file', {
-          onChange: () => {
-            form.setValue('document', undefined, { shouldDirty: true });
-          },
-        })}
-        disabled={isSubmitting}
-        invalid={Boolean(errors.file)}
-      />
-      <FormError error={errors.file} />
-      <div className="settings-form-actions">
-        <Button
-          type="submit"
-          size="form-action"
-          disabled={isSubmitting}
-          onClick={() => form.setValue('action', 'preview')}
-        >
-          {t('settings.previewBackup')}
-        </Button>
-      </div>
-      {backup && !data && <p>{t('messages.noCompatibleBackupData')}</p>}
-      {data && (
-        <div className="data-preview">
-          <div className="data-preview-content">
-            <strong>{t('settings.backupPreview')}</strong>
-            <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-              {t('settings.spaceSummary', {
-                groups: data.groups.filter((group) => group.id !== emptyGroup.id).length,
-                folders: data.folders.length,
-                sites: data.sites.length,
-              })}
-            </p>
-          </div>
-          <Controller
-            control={form.control}
-            name="mode"
-            render={({ field }) => (
-              <SettingsSelect
-                label={t('settings.restoreMode')}
-                value={field.value}
-                options={[
-                  ['replace', t('settings.replaceRestore')],
-                  ['merge', t('settings.mergeRestore')],
-                ]}
-                onChange={field.onChange}
-                disabled={isSubmitting}
-              />
-            )}
-          />
-          <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-            {t(mode === 'merge' ? 'settings.mergeHelp' : 'settings.replaceModeHelp')}
-          </p>
-          <div className="settings-form-actions border-t border-border pt-3">
-            <Button
-              type="submit"
-              size="form-action"
-              variant={mode === 'replace' ? 'destructive' : 'default'}
-              disabled={isSubmitting}
-              onClick={() => form.setValue('action', 'restore')}
-            >
-              {t(
-                isSubmitting
-                  ? 'settings.restoring'
-                  : mode === 'replace'
-                    ? 'settings.replaceRestore'
-                    : 'settings.mergeRestore',
-              )}
-            </Button>
-          </div>
-        </div>
-      )}
-      <FormError error={errors.document} />
-      <FormError error={errors.root} />
-      {confirmation}
-    </form>
-  );
-}
 function download(name: string, contents: string) {
   const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }));
   const anchor = document.createElement('a');

@@ -243,10 +243,22 @@ export const emptyGroup: Group = {
   changeId: 'raytab-empty-normal',
 };
 
+export const byOrder = (a: { order: number; id: string }, b: { order: number; id: string }) =>
+  a.order - b.order || a.id.localeCompare(b.id);
+
+export function containerItems(space: SpaceData, target: Pick<Site, 'groupId' | 'folderId'>) {
+  return [
+    ...space.sites.filter(
+      (item) => item.groupId === target.groupId && item.folderId === target.folderId,
+    ),
+    ...(target.folderId === null
+      ? space.folders.filter((item) => item.groupId === target.groupId)
+      : []),
+  ];
+}
+
 export function listGroups(state: RayState) {
-  return state.data.groups
-    .filter((group) => group.id !== emptyGroup.id)
-    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  return state.data.groups.filter((group) => group.id !== emptyGroup.id).sort(byOrder);
 }
 
 export function createInitialState(): RayState {

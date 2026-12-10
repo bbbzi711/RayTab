@@ -16,13 +16,21 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { SiteIcon } from '@/features/navigation/SiteIcon';
-import { destinationSchema } from '@/features/navigation/navigation-form-schemas';
+import {
+  useSaveSite,
+  useBlobPreview,
+  useWebsiteIconRequest,
+} from '@/features/navigation/site-draft';
+import {
+  destinationOptions,
+  siteUrlSchema,
+  destinationSchema,
+} from '@/features/navigation/navigation-form-schemas';
 import {
   defaultSiteIcon,
   defaultSiteIconBackground,
   normalizeUrl,
   siteSchema,
-  type Site,
 } from '@/storage/model';
 import { startRayTabStore, useRayTabStore } from '@/storage/store';
 import { listGroups } from '@/storage/model';
@@ -32,43 +40,19 @@ import i18n from '@/locales';
 
 const schema = z.object({
   title: siteSchema.shape.title,
-  url: z
-    .string()
-    .transform((value, ctx) => {
-      try {
-        return normalizeUrl(value);
-      } catch {
-        ctx.addIssue({ code: 'custom', message: 'errors.invalidInput' });
-        return z.NEVER;
-      }
-    })
-    .pipe(siteSchema.shape.url),
+  url: siteUrlSchema('errors.invalidInput'),
   location: z.string().min(1),
 });
 type Fields = z.infer<typeof schema>;
-type IconDraft = {
-  url: string;
-  icon: Site['icon'];
-  background: Site['iconBackground'];
-  resource?: { id: string; blob: Blob };
-};
+type IconResource = Awaited<ReturnType<typeof prepareImage>>;
 
-async function fetchDraft(
-  url: string,
-  lookupUrl: string,
-  signal?: AbortSignal,
-): Promise<IconDraft | undefined> {
+async function fetchResource(url: string, signal: AbortSignal) {
   const { resolveWebsiteIcon } = await import('@/features/navigation/site-metadata');
-  signal?.throwIfAborted();
-  const { icon } = await resolveWebsiteIcon(lookupUrl, signal);
-  if (!icon || signal?.aborted) return;
+  signal.throwIfAborted();
+  const { icon } = await resolveWebsiteIcon(url, signal);
+  if (!icon || signal.aborted) return;
   const resource = await prepareImage(icon, 'icon');
-  return {
-    url,
-    icon: { source: 'auto', resourceId: resource.id },
-    background: defaultSiteIconBackground,
-    resource,
-  };
+  if (!signal.aborted) return resource;
 }
 
 export default function Popup() {
@@ -79,21 +63,21 @@ export default function Popup() {
   const groups = useMemo(() => (state ? listGroups(state) : []), [state]);
   const savedGroupId = state?.local.activeGroup;
   const activeGroupId = groups.find((group) => group.id === savedGroupId)?.id ?? groups[0]?.id;
-  const dispatch = useRayTabStore((store) => store.dispatch);
+  const saveSite = useSaveSite();
   const refresh = useRayTabStore((store) => store.refresh);
   useEffect(startRayTabStore, []);
   const [saved, setSaved] = useState(false);
   const [page, setPage] = useState({ title: '', url: '', incognito: false });
   const [fetchingIcon, setFetchingIcon] = useState(false);
   const [iconFailure, setIconFailure] = useState<{ url: string; detail?: string }>();
-  const active = useRef(true);
+  const { active, begin, cancel } = useWebsiteIconRequest();
   const submitting = useRef(false);
   const siteId = useRef<string | undefined>(undefined);
-  const iconDraft = useRef<IconDraft | undefined>(undefined);
-  const prefetch = useRef<{ url: string; task: Promise<IconDraft | undefined> } | undefined>(
+  const iconDraft = useRef<{ url: string; resource: IconResource }>(undefined);
+  const prefetch = useRef<{ url: string; task: Promise<IconResource | undefined> } | undefined>(
     undefined,
   );
-  const [preview, setPreview] = useState<{ url: string; image: string }>();
+  const [preview, setPreview] = useState<{ url: string; blob: Blob }>();
   const form = useForm<Fields>({
     resolver: zodResolver(schema),
     defaultValues: { title: '', url: '', location: '' },
@@ -101,17 +85,6 @@ export default function Popup() {
   const { errors, isSubmitting, dirtyFields } = form.formState;
   // Subscribe to dirty fields so asynchronous tab/default loading preserves edits.
   void dirtyFields;
-  useEffect(() => {
-    active.current = true;
-    const deactivate = () => {
-      active.current = false;
-    };
-    window.addEventListener('pagehide', deactivate);
-    return () => {
-      deactivate();
-      window.removeEventListener('pagehide', deactivate);
-    };
-  }, []);
   useEffect(() => {
     if (!browser.tabs?.query) return;
     let active = true;
@@ -175,30 +148,22 @@ export default function Popup() {
     } catch {
       return;
     }
-    const controller = new AbortController();
-    const cancel = () => controller.abort();
-    let objectUrl: string | undefined;
-    // Automatic discovery needs only the site's origin, even when the tab URL contains tokens.
-    const task = fetchDraft(normalized, new URL(normalized).origin, controller.signal).catch(
-      () => undefined,
-    );
+    const signal = begin();
+    // Automatic discovery sends only the origin, even when a tab URL contains tokens.
+    const task = fetchResource(new URL(normalized).origin, signal).catch(() => undefined);
     const request = { url: normalized, task };
     prefetch.current = request;
-    void task.then((draft) => {
-      if (controller.signal.aborted || !active.current) return;
-      if (draft?.resource) {
-        objectUrl = URL.createObjectURL(draft.resource.blob);
-        setPreview({ url: previewUrl, image: objectUrl });
-      } else if (prefetch.current === request) prefetch.current = undefined;
+    void task.then((resource) => {
+      if (signal.aborted) return;
+      if (resource) setPreview({ url: previewUrl, blob: resource.blob });
+      else if (prefetch.current === request) prefetch.current = undefined;
     });
-    window.addEventListener('pagehide', cancel);
     return () => {
       cancel();
-      window.removeEventListener('pagehide', cancel);
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
       if (prefetch.current === request) prefetch.current = undefined;
     };
-  }, [previewUrl, selectedGroupId]);
+  }, [previewUrl, selectedGroupId, begin, cancel]);
+  const imageUrl = useBlobPreview(preview && preview.url === previewUrl ? preview.blob : undefined);
   const openRayTab = async () => {
     try {
       await browser.tabs.create({ url: browser.runtime.getURL('/newtab.html') });
@@ -215,21 +180,22 @@ export default function Popup() {
       const location = destinationSchema.parse(JSON.parse(data.location));
       const group = groups.find((candidate) => candidate.id === location.groupId);
       if (!group) throw new AppError('messages.theDestinationGroupDoesNotExist');
-      let draft = iconDraft.current;
-      if (withoutIcon) {
-        draft = { url: data.url, icon: defaultSiteIcon, background: defaultSiteIconBackground };
-      } else if (draft?.url !== data.url) {
+      const cached = iconDraft.current;
+      let resource = !withoutIcon && cached?.url === data.url ? cached.resource : undefined;
+      if (!withoutIcon && !resource) {
         setIconFailure(undefined);
         setFetchingIcon(true);
         try {
           const pending = prefetch.current;
-          draft = await (pending?.url === data.url ? pending.task : fetchDraft(data.url, data.url));
+          resource = await (pending?.url === data.url
+            ? pending.task
+            : fetchResource(data.url, begin()));
           if (!isCurrent()) return;
-          if (!draft) {
+          if (!resource) {
             setIconFailure({ url: requestedUrl });
             return;
           }
-          iconDraft.current = draft;
+          iconDraft.current = { url: data.url, resource };
         } catch (reason) {
           if (isCurrent()) setIconFailure({ url: requestedUrl, detail: errorMessage(reason) });
           return;
@@ -237,21 +203,20 @@ export default function Popup() {
           if (active.current) setFetchingIcon(false);
         }
       }
-      if (!isCurrent() || !draft) return;
+      if (!isCurrent()) return;
       siteId.current ??= crypto.randomUUID();
-      await dispatch(
+      await saveSite(
         {
-          type: 'save-site',
           id: siteId.current,
           ...location,
           site: {
             title: data.title,
             url: data.url,
-            icon: draft.icon,
-            iconBackground: draft.background,
+            icon: defaultSiteIcon,
+            iconBackground: defaultSiteIconBackground,
           },
         },
-        draft.resource ? new Map([[draft.resource.id, draft.resource.blob]]) : undefined,
+        resource,
       );
       if (active.current) {
         setSaved(true);
@@ -349,7 +314,7 @@ export default function Popup() {
                     icon: defaultSiteIcon,
                     iconBackground: defaultSiteIconBackground,
                   }}
-                  previewUrl={preview && preview.url === previewUrl ? preview.image : undefined}
+                  previewUrl={imageUrl}
                   size="preview"
                   radius={settings.iconRadius}
                 />
@@ -396,26 +361,18 @@ export default function Popup() {
                     {...form.register('location')}
                     disabled={isSubmitting}
                   >
-                    {groups.map((group) => (
-                      <NativeSelectOptGroup key={group.id} label={group.name}>
-                        <NativeSelectOption
-                          value={JSON.stringify({ groupId: group.id, folderId: null })}
-                        >
-                          {group.name}
-                        </NativeSelectOption>
-                        {state.data.folders
-                          .filter((folder) => folder.groupId === group.id)
-                          .sort((a, b) => a.order - b.order)
-                          .map((folder) => (
-                            <NativeSelectOption
-                              key={folder.id}
-                              value={JSON.stringify({ groupId: group.id, folderId: folder.id })}
-                            >
-                              {folder.name}
+                    {destinationOptions(groups, state.data.folders).map(
+                      ({ group, root, children }) => (
+                        <NativeSelectOptGroup key={group.id} label={group.name}>
+                          <NativeSelectOption value={root.value}>{root.name}</NativeSelectOption>
+                          {children.map((option) => (
+                            <NativeSelectOption key={option.value} value={option.value}>
+                              {option.name}
                             </NativeSelectOption>
                           ))}
-                      </NativeSelectOptGroup>
-                    ))}
+                        </NativeSelectOptGroup>
+                      ),
+                    )}
                   </NativeSelect>
                   {fieldError(errors.location?.message)}
                 </div>

@@ -9,7 +9,4 @@ export const menuItemClass =
 export const menuCheckableItemClass = 'menu-item--checkable pr-8';
 export const menuIndicatorClass =
   'pointer-events-none absolute right-2.5 flex size-[var(--ui-icon-action)] items-center justify-center [&_svg]:size-[var(--ui-icon-action)]';
-export const menuLabelClass =
-  'px-2.5 py-1 text-xs font-semibold text-muted-foreground select-none data-[inset=true]:pl-8';
 export const menuSeparatorClass = 'mx-1 my-1 h-px bg-[var(--surface-divider)]';
-export const menuShortcutClass = 'ml-auto text-xs text-muted-foreground';

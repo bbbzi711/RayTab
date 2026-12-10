@@ -175,6 +175,15 @@ function cleanSiteTitle(rawTitle: string, pageUrl: string): string {
   return stripped && stripped.length >= 2 ? stripped : trimmed;
 }
 
+function iconResolution(sizes = '') {
+  return Math.max(
+    0,
+    ...Array.from(sizes.matchAll(/(\d+)x(\d+)/g), (match) =>
+      Math.min(Number(match[1]), Number(match[2])),
+    ),
+  );
+}
+
 export function extractSiteMetadata(html: string, pageUrl: string): SiteMetadata {
   const elements = metadataElements(html);
   const meta = (attribute: 'name' | 'property', value: string) =>
@@ -214,12 +223,6 @@ export function extractSiteMetadata(html: string, pageUrl: string): SiteMetadata
         return [];
       }
       const sizes = attributes.sizes ?? '';
-      const resolution = Math.max(
-        0,
-        ...Array.from(sizes.matchAll(/(\d+)x(\d+)/g), (size) =>
-          Math.min(Number(size[1]), Number(size[2])),
-        ),
-      );
       return [
         {
           url,
@@ -228,7 +231,7 @@ export function extractSiteMetadata(html: string, pageUrl: string): SiteMetadata
             attributes.type === 'image/svg+xml' ||
             /\.svg$/i.test(url.pathname)
               ? 10_000
-              : resolution || (/apple-touch-icon/i.test(attributes.rel) ? 180 : 0),
+              : iconResolution(sizes) || (/apple-touch-icon/i.test(attributes.rel) ? 180 : 0),
         },
       ];
     })
@@ -266,6 +269,17 @@ export function extractSiteMetadata(html: string, pageUrl: string): SiteMetadata
   };
 }
 
+function fetchPublic(url: string, timeout: number, signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(signal ? timeout : 6_000);
+  return fetch(url, {
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    cache: 'no-cache',
+    redirect: 'follow',
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+  });
+}
+
 export async function fetchSiteMetadata(
   rawUrl: string,
   signal?: AbortSignal,
@@ -275,15 +289,7 @@ export async function fetchSiteMetadata(
 
   // Manifest host permissions already cover user-initiated HTTP(S) lookups.
   try {
-    const response = await fetch(url, {
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      cache: 'no-cache',
-      redirect: 'follow',
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(3_000)])
-        : AbortSignal.timeout(6_000),
-    });
+    const response = await fetchPublic(url, 3_000, signal);
     if (response.ok) {
       const contentType = response.headers.get('content-type') ?? '';
       if (contentType.includes('text/html')) {
@@ -303,15 +309,7 @@ export async function fetchSiteMetadata(
 async function fetchIcon(src: string, signal?: AbortSignal): Promise<IconCandidate | undefined> {
   if (signal?.aborted) return undefined;
   try {
-    const response = await fetch(src, {
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      cache: 'no-cache',
-      redirect: 'follow',
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(2_500)])
-        : AbortSignal.timeout(6_000),
-    });
+    const response = await fetchPublic(src, 2_500, signal);
     if (!response.ok) return undefined;
     const blob = await response.blob();
     const type = blob.type.toLowerCase().split(';')[0].trim();
@@ -371,12 +369,7 @@ const manifestSchema = z.object({
 async function manifestIcons(url: string | undefined, signal: AbortSignal) {
   if (!url) return [];
   try {
-    const response = await fetch(url, {
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      cache: 'no-cache',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(1_500)]),
-    });
+    const response = await fetchPublic(url, 1_500, signal);
     if (!response.ok) return [];
     const manifest = manifestSchema.parse(await response.json());
     return (
@@ -388,12 +381,7 @@ async function manifestIcons(url: string | undefined, signal: AbortSignal) {
           score:
             icon.type === 'image/svg+xml' || icon.sizes === 'any'
               ? 10_000
-              : Math.max(
-                  0,
-                  ...Array.from((icon.sizes ?? '').matchAll(/(\d+)x(\d+)/g), (size) =>
-                    Math.min(+size[1], +size[2]),
-                  ),
-                ),
+              : iconResolution(icon.sizes),
         }))
         .sort((a, b) => b.score - a.score)
         .flatMap((icon) => (icon.url ? [icon.url] : []))

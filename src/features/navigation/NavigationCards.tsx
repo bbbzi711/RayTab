@@ -32,37 +32,10 @@ function CardLabel({ title, children }: { title: string; children: ReactElement 
 // After a committed drop, the next drag must hit the card at its new grid position.
 const animateWhileSorting: AnimateLayoutChanges = ({ isSorting }) => isSorting;
 
-type DragPresentation = Partial<
-  Pick<
-    ReturnType<typeof useSortable>,
-    | 'isDragging'
-    | 'setNodeRef'
-    | 'setActivatorNodeRef'
-    | 'attributes'
-    | 'listeners'
-    | 'transform'
-    | 'transition'
-  >
->;
-
-export type CardBaseProps = {
+type CardProps = {
   showTitle: boolean;
-  disabledDrag?: boolean;
-  menuActions?: NavigationAction[];
+  menuActions: () => NavigationAction[];
 };
-
-export type SiteCardProps = CardBaseProps & {
-  site: Site;
-  openInNewTab: boolean;
-  mergeTarget?: boolean;
-};
-
-export type FolderCardProps = CardBaseProps & {
-  folder: Folder;
-  previewSites: Site[];
-  onClick?: (e: React.MouseEvent) => void;
-};
-
 export function SiteTitle({ title }: { title: string }) {
   return (
     <span className="w-full mt-1.5 px-0.5 overflow-hidden">
@@ -76,7 +49,6 @@ export function SiteTitle({ title }: { title: string }) {
 function SiteCenterTarget({ siteId }: { siteId: string }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `site-center:${siteId}`,
-    data: { target: { type: 'site-center', siteId } },
   });
   return (
     <span
@@ -88,38 +60,70 @@ function SiteCenterTarget({ siteId }: { siteId: string }) {
   );
 }
 
-function SiteCardView({
+function CardMenu({ actions }: { actions: () => NavigationAction[] }) {
+  return <NavigationMenuItems actions={actions()} />;
+}
+
+function SortableCard({
+  sortable,
+  menuActions,
+  folderOver,
+  children,
+}: {
+  sortable: ReturnType<typeof useSortable>;
+  menuActions: CardProps['menuActions'];
+  folderOver?: boolean;
+  children: React.ReactNode;
+}) {
+  const { setNodeRef, listeners, isDragging, transform, transition } = sortable;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <article
+          data-navigation-object
+          data-folder-over={(folderOver && !isDragging) || undefined}
+          ref={setNodeRef}
+          {...listeners}
+          onDragStart={(event) => event.preventDefault()}
+          className={cn('site-card group relative', isDragging && 'opacity-0')}
+          style={{
+            transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
+            transition,
+          }}
+        >
+          {children}
+        </article>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <CardMenu actions={menuActions} />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+export function SiteCard({
   site,
   mergeTarget,
   openInNewTab,
   showTitle,
-  isDragging = false,
-  setNodeRef,
-  setActivatorNodeRef,
-  attributes,
-  listeners,
-  transform,
-  transition,
   menuActions,
-}: SiteCardProps & DragPresentation) {
-  const cardNode = (
-    <article
-      data-navigation-object
-      ref={setNodeRef}
-      {...listeners}
-      onDragStart={(event) => event.preventDefault()}
-      className={cn('site-card group relative', isDragging && 'opacity-0')}
-      style={{
-        transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
-        transition,
-      }}
-    >
+}: CardProps & {
+  site: Site;
+  mergeTarget?: boolean;
+  openInNewTab: boolean;
+}) {
+  const sortable = useSortable({
+    id: `site:${site.id}`,
+    animateLayoutChanges: animateWhileSorting,
+  });
+  return (
+    <SortableCard sortable={sortable} menuActions={menuActions}>
       {mergeTarget && <SiteCenterTarget siteId={site.id} />}
       <CardLabel title={site.title}>
         <a
-          {...attributes}
+          {...sortable.attributes}
           role={undefined}
-          ref={setActivatorNodeRef}
+          ref={sortable.setActivatorNodeRef}
           draggable={false}
           href={site.url}
           target={openInNewTab ? '_blank' : undefined}
@@ -131,54 +135,9 @@ function SiteCardView({
           {showTitle && <SiteTitle title={site.title} />}
         </a>
       </CardLabel>
-    </article>
-  );
-
-  if (!menuActions) {
-    return cardNode;
-  }
-
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{cardNode}</ContextMenuTrigger>
-      <ContextMenuContent>
-        <NavigationMenuItems actions={menuActions} />
-      </ContextMenuContent>
-    </ContextMenu>
+    </SortableCard>
   );
 }
-
-export function SiteCard(props: SiteCardProps) {
-  const { disabledDrag, site } = props;
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    animateLayoutChanges: animateWhileSorting,
-    id: `site:${site.id}`,
-    data: { type: 'site', site },
-    disabled: disabledDrag,
-  });
-
-  return (
-    <SiteCardView
-      {...props}
-      isDragging={isDragging}
-      setNodeRef={setNodeRef}
-      setActivatorNodeRef={setActivatorNodeRef}
-      attributes={!disabledDrag ? attributes : undefined}
-      listeners={!disabledDrag ? listeners : undefined}
-      transform={transform}
-      transition={transition}
-    />
-  );
-}
-
 export function FolderPreview({ sites }: { sites: Site[] }) {
   return (
     <span className="folder-preview relative flex items-center justify-center pointer-events-none">
@@ -196,42 +155,27 @@ export function FolderPreview({ sites }: { sites: Site[] }) {
   );
 }
 
-function FolderCardView({
+export function FolderCard({
   folder,
   previewSites,
   showTitle,
-  isDragging = false,
-  isCenterOver = false,
   onClick,
-  setNodeRef,
-  setActivatorNodeRef,
-  setCenterDropRef,
-  attributes,
-  listeners,
-  transform,
-  transition,
   menuActions,
-}: FolderCardProps &
-  DragPresentation & {
-    isCenterOver?: boolean;
-    setCenterDropRef?: (node: HTMLElement | null) => void;
-  }) {
-  const cardNode = (
-    <article
-      data-navigation-object
-      data-folder-over={isCenterOver && !isDragging ? 'true' : undefined}
-      ref={setNodeRef}
-      {...listeners}
-      onDragStart={(event) => event.preventDefault()}
-      className={cn('site-card group relative', isDragging && 'opacity-0')}
-      style={{
-        transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
-        transition,
-      }}
-    >
-      {!isDragging && (
+}: CardProps & {
+  folder: Folder;
+  previewSites: Site[];
+  onClick: () => void;
+}) {
+  const sortable = useSortable({
+    id: `folder:${folder.id}`,
+    animateLayoutChanges: animateWhileSorting,
+  });
+  const { setNodeRef, isOver } = useDroppable({ id: `folder-center:${folder.id}` });
+  return (
+    <SortableCard sortable={sortable} menuActions={menuActions} folderOver={isOver}>
+      {!sortable.isDragging && (
         <div
-          ref={setCenterDropRef}
+          ref={setNodeRef}
           className="absolute inset-[25%] z-10 rounded-xl pointer-events-none"
           aria-hidden="true"
         />
@@ -239,9 +183,9 @@ function FolderCardView({
 
       <CardLabel title={folder.name}>
         <button
-          {...attributes}
+          {...sortable.attributes}
           role={undefined}
-          ref={setActivatorNodeRef}
+          ref={sortable.setActivatorNodeRef}
           type="button"
           aria-label={folder.name}
           className="site-card-main"
@@ -251,58 +195,6 @@ function FolderCardView({
           {showTitle && <SiteTitle title={folder.name} />}
         </button>
       </CardLabel>
-    </article>
-  );
-
-  if (!menuActions) {
-    return cardNode;
-  }
-
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{cardNode}</ContextMenuTrigger>
-      <ContextMenuContent>
-        <NavigationMenuItems actions={menuActions} />
-      </ContextMenuContent>
-    </ContextMenu>
-  );
-}
-
-export function FolderCard(props: FolderCardProps) {
-  const { disabledDrag, folder } = props;
-  const {
-    attributes,
-    listeners,
-    setNodeRef: setSortableRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    animateLayoutChanges: animateWhileSorting,
-    id: `folder:${folder.id}`,
-    data: { type: 'folder', folder },
-    disabled: disabledDrag,
-  });
-
-  const { setNodeRef: setCenterDropRef, isOver: isCenterOver } = useDroppable({
-    id: `folder-center:${folder.id}`,
-    data: { type: 'folder-center', folderId: folder.id },
-    disabled: disabledDrag,
-  });
-
-  return (
-    <FolderCardView
-      {...props}
-      isDragging={isDragging}
-      isCenterOver={isCenterOver}
-      setNodeRef={setSortableRef}
-      setActivatorNodeRef={setActivatorNodeRef}
-      setCenterDropRef={setCenterDropRef}
-      attributes={!disabledDrag ? attributes : undefined}
-      listeners={!disabledDrag ? listeners : undefined}
-      transform={transform}
-      transition={transition}
-    />
+    </SortableCard>
   );
 }

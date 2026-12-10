@@ -144,3 +144,55 @@ test('the side rail stays viewport-centered and clear of a scrolling grid across
     await checkPosition();
   }
 });
+
+test('changing the URL during icon discovery saves only the new site and its artwork', async ({
+  newTab: page,
+  context,
+}) => {
+  const slow = 'https://slow.example.test/';
+  const next = 'https://art.example.test/';
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await context.route(slow, async (route) => {
+    await gate;
+    await route.fulfill({ contentType: 'text/html', body: '<title>Old site</title>' });
+  });
+  await context.route(next, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<title>New site</title><link rel="icon" href="/mark.svg">',
+    }),
+  );
+  await context.route(next + 'mark.svg', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#47b"/></svg>',
+    }),
+  );
+  await page.getByRole('button', { name: '添加网站', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: '添加网站' });
+  const address = editor.getByLabel(/^网址/);
+  const firstRequest = page.waitForRequest(slow);
+  try {
+    await address.fill(slow);
+    await firstRequest;
+    await address.fill(next);
+    await expect(editor.getByLabel('名称', { exact: true })).toHaveValue('New site');
+  } finally {
+    release();
+  }
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  const link = page.getByRole('link', { name: 'New site', exact: true });
+  await expect(link).toHaveAttribute('href', next);
+  await page.reload();
+  await expect(link.locator('img')).toBeVisible();
+  await expect
+    .poll(() =>
+      link
+        .locator('img')
+        .evaluate((image) => (image instanceof HTMLImageElement ? image.naturalWidth : 0)),
+    )
+    .toBeGreaterThan(0);
+});

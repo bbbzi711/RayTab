@@ -121,32 +121,14 @@ export function resolveDropTarget(
   overId: string,
   overData: Record<string, unknown> | undefined,
 ): NavigationDrop | undefined {
-  if (overData?.target) {
-    return overData.target as NavigationDrop;
-  }
-  if (overId.startsWith('site-center:')) {
+  if (overId.startsWith('container:') && typeof overData?.groupId === 'string')
+    return { type: 'container', groupId: overData.groupId, folderId: null };
+  if (overId.startsWith('site-center:'))
     return { type: 'site-center', siteId: overId.slice('site-center:'.length) };
-  }
-  if (overData?.type === 'folder-center' && typeof overData.folderId === 'string') {
-    return { type: 'folder-center', folderId: overData.folderId };
-  }
-  if (overId.startsWith('folder-center:')) {
-    return { type: 'folder-center', folderId: overId.replace('folder-center:', '') };
-  }
-  if (overData?.type === 'site') {
-    const site = overData.site as { id: string };
-    return { type: 'item', id: site.id };
-  }
-  if (overData?.type === 'folder') {
-    const folder = overData.folder as { id: string };
-    return { type: 'item', id: folder.id };
-  }
-  if (overId.startsWith('site:')) {
-    return { type: 'item', id: overId.replace('site:', '') };
-  }
-  if (overId.startsWith('folder:')) {
-    return { type: 'item', id: overId.replace('folder:', '') };
-  }
+  if (overId.startsWith('folder-center:'))
+    return { type: 'folder-center', folderId: overId.slice('folder-center:'.length) };
+  if (overId.startsWith('site:') || overId.startsWith('folder:'))
+    return { type: 'item', id: overId.slice(overId.indexOf(':') + 1) };
   return undefined;
 }
 
@@ -163,13 +145,7 @@ export function DroppableRootGrid({
 }) {
   const { setNodeRef } = useDroppable({
     id: 'container:root',
-    data: {
-      target: {
-        type: 'container',
-        groupId,
-        folderId: null,
-      } satisfies NavigationDrop,
-    },
+    data: { groupId },
   });
 
   return (
@@ -196,13 +172,7 @@ export function DroppableGroupTab({
   const sortable = useSortable({ id: `group-sort:${group.id}` });
   const { setNodeRef, isOver } = useDroppable({
     id: `container:group:${group.id}`,
-    data: {
-      target: {
-        type: 'container',
-        groupId: group.id,
-        folderId: null,
-      } satisfies NavigationDrop,
-    },
+    data: { groupId: group.id },
   });
 
   const ref = useCombinedRefs(setNodeRef, sortable.setNodeRef);
@@ -234,13 +204,7 @@ export function FolderModalDropTargets({
   const { t } = useTranslation();
   const { setNodeRef: setOutRef, isOver: isOutOver } = useDroppable({
     id: 'container:out-of-folder',
-    data: {
-      target: {
-        type: 'container',
-        groupId: activeGroupId,
-        folderId: null,
-      } satisfies NavigationDrop,
-    },
+    data: { groupId: activeGroupId },
   });
 
   return (
@@ -269,13 +233,7 @@ export function FolderModalDropTargets({
 function ModalGroupDropItem({ group }: { group: Group }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `container:modal:group:${group.id}`,
-    data: {
-      target: {
-        type: 'container',
-        groupId: group.id,
-        folderId: null,
-      } satisfies NavigationDrop,
-    },
+    data: { groupId: group.id },
   });
 
   return (

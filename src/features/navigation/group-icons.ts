@@ -1,4 +1,5 @@
 import {
+  House,
   Bookmark,
   BookOpen,
   BriefcaseBusiness,
@@ -8,7 +9,7 @@ import {
   Play,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { GroupIconName } from '@/storage/model';
+import type { Group, GroupIconName } from '@/storage/model';
 
 export const groupIcons = {
   auto: Layers3,
@@ -19,3 +20,8 @@ export const groupIcons = {
   media: Play,
   bookmark: Bookmark,
 } satisfies Record<GroupIconName, LucideIcon>;
+
+export function iconForGroup(group: Group, firstGroup?: Group) {
+  if (group.icon && group.icon !== 'auto') return groupIcons[group.icon];
+  return group === firstGroup ? House : groupIcons.auto;
+}

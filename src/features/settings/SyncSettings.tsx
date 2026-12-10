@@ -29,6 +29,7 @@ import { useRayTabStore } from '@/storage/store';
 import { errorMessage, storedErrorMessage } from '@/lib/errors';
 import {
   FormError,
+  useSettingsAction,
   SettingsSection,
   Toggle,
   useDraftStatus,
@@ -66,11 +67,7 @@ function draftFromConfig(config?: SyncConfig): SyncDraft {
     automatic: config.automatic,
   };
 }
-const actionSchema = z.object({
-  operation: z.enum(['auto', 'push', 'pull', 'disconnect', 'resolve']),
-  choice: z.enum(['local', 'remote']),
-  conflict: z.custom<SyncConflict>().optional(),
-});
+type SyncOperation = 'auto' | 'push' | 'pull' | 'disconnect' | 'resolve';
 export function SyncSettings({ report, localBusy }: { report: DraftReporter; localBusy: boolean }) {
   const { t, i18n } = useTranslation();
   const refresh = useRayTabStore((store) => store.refresh);
@@ -78,11 +75,8 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
     typeof browser !== 'undefined' &&
     Boolean(browser.storage?.local && browser.permissions?.request);
   const [confirm, confirmation] = useConfirm();
-  const [connectionInfo, setConnectionInfo] = useState<{
-    target: string;
-    automatic: boolean;
-  } | null>(null);
-  const connected = connectionInfo !== null;
+  const [target, setTarget] = useState<string>();
+  const connected = target !== undefined;
   const [editing, setEditing] = useState(false);
   const [permissionUrl, setPermissionUrl] = useState<string>();
   const [needsWebDavMigration, setNeedsWebDavMigration] = useState(false);
@@ -102,20 +96,17 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
     resolver: zodResolver(syncDraftSchema),
     defaultValues: emptyDraft,
   });
-  const actions = useForm<z.infer<typeof actionSchema>>({
-    resolver: zodResolver(actionSchema),
-    defaultValues: { operation: 'auto', choice: 'local' },
-  });
+  const actions = useSettingsAction<SyncOperation>();
+  const [actionError, setActionError] = useState<string>();
   const { isDirty, isSubmitting, errors } = form.formState;
-  const busy = isSubmitting || actions.formState.isSubmitting;
+  const busy = isSubmitting || Boolean(actions.pending);
   const formDisabled = localBusy || busy || loading || !available || loadFailure === 'unavailable';
   const url = useWatch({ control: form.control, name: 'url' });
   const needsPermission = permissionUrl === url.trim();
   useDraftStatus('sync', isDirty, busy, report);
   const { reset } = form;
   useEffect(() => {
-    let mounted = true;
-    let loadVersion = 0;
+    let version = 0;
     if (!available) {
       setLoading(false);
       return;
@@ -123,97 +114,71 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
     setLoading(true);
     setLoadFailure(undefined);
     form.clearErrors('root');
+    let hasLoaded = false;
     const reload = async () => {
-      const version = ++loadVersion;
-      let setup: Awaited<ReturnType<typeof loadSyncSetup>>;
-      let nextStatus: SyncStatus;
+      const request = ++version;
       try {
-        setup = await loadSyncSetup();
-        nextStatus =
-          setup.config || setup.needsWebDavMigration
+        const { config, needsWebDavMigration } = await loadSyncSetup();
+        const nextStatus: SyncStatus =
+          config || needsWebDavMigration
             ? await loadSyncStatus()
             : { schemaVersion: 1, conflicts: [] };
+        if (request !== version) return;
+        hasLoaded = true;
+        setLoadFailure(undefined);
+        setStatus(nextStatus);
+        setNeedsWebDavMigration(needsWebDavMigration);
+        reset(draftFromConfig(config), { keepDirtyValues: true });
+        setTarget(config ? syncTarget(config.connection) : undefined);
       } catch (reason) {
-        if (mounted && version === loadVersion) throw reason;
-        return;
-      }
-      if (!mounted || version !== loadVersion) return;
-      setLoadFailure(undefined);
-      setStatus(nextStatus);
-      setNeedsWebDavMigration(setup.needsWebDavMigration);
-      const { config } = setup;
-      const values = draftFromConfig(config);
-      reset(values, { keepDirtyValues: true });
-      setConnectionInfo(
-        config
-          ? {
-              target: syncTarget(config.connection),
-              automatic: config.automatic,
-            }
-          : null,
-      );
-    };
-    void reload()
-      .catch((reason: unknown) => {
-        if (mounted) {
-          const invalid =
-            reason instanceof InvalidSyncConfigError ||
-            (reason instanceof SyncProviderError && reason.code === 'invalid');
-          setLoadFailure(invalid ? 'invalid' : 'unavailable');
-          if (invalid) setConnectionInfo(null);
-          setEditing(true);
-          form.setError('root', { message: errorMessage(reason) });
+        if (request !== version) return;
+        if (hasLoaded) {
+          toast.error(errorMessage(reason));
+          return;
         }
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
-    const refreshConnection = () => {
-      void reload().catch((reason: unknown) => {
-        if (mounted) toast.error(errorMessage(reason));
-      });
+        const invalid =
+          reason instanceof InvalidSyncConfigError ||
+          (reason instanceof SyncProviderError && reason.code === 'invalid');
+        setLoadFailure(invalid ? 'invalid' : 'unavailable');
+        if (invalid) setTarget(undefined);
+        setEditing(true);
+        form.setError('root', { message: errorMessage(reason) });
+      } finally {
+        if (request === version) setLoading(false);
+      }
     };
+    void reload();
     const changed: Parameters<typeof browser.storage.onChanged.addListener>[0] = (
       changes,
       area,
     ) => {
       if (area === 'local' && (changes['raytab-sync-status'] || changes['raytab-sync-config']))
-        refreshConnection();
+        void reload();
     };
     browser.storage.onChanged.addListener(changed);
     return () => {
-      mounted = false;
+      version++;
       browser.storage.onChanged.removeListener(changed);
       reset(emptyDraft);
     };
   }, [available, reset, loadAttempt]);
   const run = (
-    operation: z.infer<typeof actionSchema>['operation'],
+    operation: SyncOperation,
     conflict?: SyncConflict,
     choice: 'local' | 'remote' = 'local',
   ) => {
     const resolveLocally = needsWebDavMigration && operation === 'resolve' && conflict;
-    if (formDisabled || (!resolveLocally && (isDirty || !connectionInfo))) return;
-    const expected =
-      connectionInfo && (operation === 'push' || operation === 'pull')
-        ? connectionInfo.target
-        : undefined;
-    actions.setValue('operation', operation);
-    actions.setValue('conflict', conflict);
-    actions.setValue('choice', choice);
-    void actions.handleSubmit(async (values) => {
-      actions.clearErrors();
-      if (
-        values.operation === 'disconnect' ||
-        values.operation === 'pull' ||
-        values.operation === 'push'
-      ) {
+    if (formDisabled || (!resolveLocally && (isDirty || !connected))) return;
+    const expected = operation === 'push' || operation === 'pull' ? target : undefined;
+    void actions.run(operation, async () => {
+      setActionError(undefined);
+      if (operation === 'disconnect' || operation === 'pull' || operation === 'push') {
         const confirmed = await confirm({
-          title: t('settings.syncConfirm.' + values.operation + '.title'),
+          title: t('settings.syncConfirm.' + operation + '.title'),
           description: t(
-            values.operation === 'disconnect' && copyKeys.length
+            operation === 'disconnect' && copyKeys.length
               ? 'settings.disconnectWithCopies'
-              : 'settings.syncConfirm.' + values.operation + '.description',
+              : 'settings.syncConfirm.' + operation + '.description',
             {
               scope: t('settings.syncPublicScope'),
             },
@@ -225,45 +190,103 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
         if (!confirmed) return;
       }
       try {
-        if (values.operation === 'disconnect') {
+        if (operation === 'disconnect') {
           await clearSyncConfig({ discardCopyKeys: copyKeys });
           form.reset(emptyDraft);
           setEditing(false);
-          setConnectionInfo(null);
+          setTarget(undefined);
           setStatus({ schemaVersion: 1, conflicts: [] });
-        } else if (values.operation === 'resolve' && values.conflict) {
-          await resolveSyncConflict(values.conflict, values.choice);
-          await refresh();
-          setStatus(await loadSyncStatus());
-        } else if (
-          values.operation === 'auto' ||
-          values.operation === 'pull' ||
-          values.operation === 'push'
-        ) {
-          await synchronize(values.operation, expected);
+        } else {
+          if (operation === 'resolve') {
+            if (!conflict) return;
+            await resolveSyncConflict(conflict, choice);
+          } else await synchronize(operation, expected);
           await refresh();
           setStatus(await loadSyncStatus());
         }
-        if (values.operation === 'pull') toast.success(t('settings.backupRestored'));
-        else if (values.operation === 'push') toast.success(t('settings.cloudReplaced'));
-        else if (
-          values.operation === 'resolve' &&
-          values.conflict?.applied === 'remote' &&
-          values.choice === 'local'
-        )
+        if (operation === 'pull') toast.success(t('settings.backupRestored'));
+        else if (operation === 'push') toast.success(t('settings.cloudReplaced'));
+        else if (operation === 'resolve' && conflict?.applied === 'remote' && choice === 'local')
           toast.success(t('settings.restoredLocalVersion'));
         else if (resolveLocally) toast.success(t('settings.legacyConflictResolved'));
       } catch (reason) {
-        actions.setError('root', { message: errorMessage(reason) });
-        toast.error(errorMessage(reason));
+        const message = errorMessage(reason);
+        setActionError(message);
+        toast.error(message);
         try {
           setStatus(await loadSyncStatus());
         } catch (statusReason) {
           toast.error(errorMessage(statusReason));
         }
       }
-    })();
+    });
   };
+  function saveConnection(event: React.FormEvent<HTMLFormElement>) {
+    if (formDisabled) {
+      event.preventDefault();
+      return;
+    }
+    // Firefox requires permissions.request to run in the submit gesture, before RHF awaits validation.
+    const checked = needsPermission && syncDraftSchema.safeParse(form.getValues());
+    const requested =
+      checked && checked.success && checked.data.url === permissionUrl
+        ? browser.permissions.request({
+            origins: [new URL(checked.data.url).origin + '/*'],
+          })
+        : undefined;
+    void form.handleSubmit(async (draft) => {
+      form.clearErrors('root');
+      try {
+        const origins = [new URL(draft.url).origin + '/*'];
+        if (!(await (requested ?? browser.permissions.contains({ origins })))) {
+          setPermissionUrl(draft.url);
+          form.setError('root', { message: 'settings.syncPermission' });
+          return;
+        }
+        setPermissionUrl(undefined);
+        const connection: SyncConnection = {
+          type: 'webdav',
+          url: draft.url,
+          username: draft.username,
+          password: draft.password,
+        };
+        const discardLegacyConflicts = needsWebDavMigration && status.conflicts.length > 0;
+        const discardCopies = copyKeys.length > 0 && syncTarget(connection) !== target;
+        if (
+          (discardLegacyConflicts || discardCopies) &&
+          !(await confirm({
+            title: t(
+              discardLegacyConflicts
+                ? 'settings.discardLegacyConflictsTitle'
+                : 'settings.changeConnectionTitle',
+            ),
+            description: t(
+              discardLegacyConflicts
+                ? 'settings.discardLegacyConflictsHelp'
+                : 'settings.changeConnectionWithCopies',
+            ),
+            confirmText: t('settings.discardLegacyConflicts'),
+            cancelText: t('settings.cancel'),
+            variant: 'destructive',
+          }))
+        )
+          return;
+        await saveSyncConfig(
+          {
+            connection,
+            automatic: draft.automatic,
+          },
+          { discardLegacyConflicts, discardCopyKeys: copyKeys },
+        );
+        form.reset(draft);
+        setTarget(syncTarget(connection));
+        setNeedsWebDavMigration(false);
+        setEditing(false);
+      } catch (reason) {
+        form.setError('root', { message: errorMessage(reason) });
+      }
+    })(event);
+  }
   const renderField = (
     name: 'url' | 'username' | 'password',
     type = 'text',
@@ -285,9 +308,8 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       <FormError error={errors[name]} />
     </div>
   );
-  const actionError = actions.formState.errors.root;
   const lastError = storedErrorMessage(status.lastError);
-  const showLastError = lastError && lastError !== actionError?.message;
+  const showLastError = lastError && lastError !== actionError;
   return (
     <div className="grid min-w-0 gap-4">
       <SettingsSection title={t('settings.sections.connection')}>
@@ -323,11 +345,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                       disabled={formDisabled || isDirty}
                       onClick={() => run('auto')}
                     >
-                      {t(
-                        actions.formState.isSubmitting && actions.getValues('operation') === 'auto'
-                          ? 'settings.syncing'
-                          : 'settings.syncNow',
-                      )}
+                      {t(actions.pending === 'auto' ? 'settings.syncing' : 'settings.syncNow')}
                     </Button>
                   )}
                   <Button
@@ -381,9 +399,9 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                 {t('settings.syncDirtyHelp')}
               </p>
             )}
-            {(actionError?.message || showLastError || status.nextRetryAt) && (
+            {(actionError || showLastError || status.nextRetryAt) && (
               <div className="grid gap-1">
-                <FormError error={actionError} />
+                <FormError error={{ message: actionError }} />
                 {showLastError && (
                   <p className="wrap-anywhere text-xs text-destructive" role="alert">
                     {lastError}
@@ -409,77 +427,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
               aria-label={t('settings.sections.connection')}
               className="settings-form grid min-w-0 gap-3.5 text-sm"
               noValidate
-              onSubmit={(event) => {
-                if (formDisabled) {
-                  event.preventDefault();
-                  return;
-                }
-                // Firefox requires permissions.request to run in the submit gesture, before RHF awaits validation.
-                const checked = needsPermission && syncDraftSchema.safeParse(form.getValues());
-                const requested =
-                  checked && checked.success && checked.data.url === permissionUrl
-                    ? browser.permissions.request({
-                        origins: [new URL(checked.data.url).origin + '/*'],
-                      })
-                    : undefined;
-                void form.handleSubmit(async (draft) => {
-                  form.clearErrors('root');
-                  try {
-                    const origins = [new URL(draft.url).origin + '/*'];
-                    if (!(await (requested ?? browser.permissions.contains({ origins })))) {
-                      setPermissionUrl(draft.url);
-                      form.setError('root', { message: 'settings.syncPermission' });
-                      return;
-                    }
-                    setPermissionUrl(undefined);
-                    const connection: SyncConnection = {
-                      type: 'webdav',
-                      url: draft.url,
-                      username: draft.username,
-                      password: draft.password,
-                    };
-                    const discardLegacyConflicts =
-                      needsWebDavMigration && status.conflicts.length > 0;
-                    const discardCopies =
-                      copyKeys.length > 0 && syncTarget(connection) !== connectionInfo?.target;
-                    if (
-                      (discardLegacyConflicts || discardCopies) &&
-                      !(await confirm({
-                        title: t(
-                          discardLegacyConflicts
-                            ? 'settings.discardLegacyConflictsTitle'
-                            : 'settings.changeConnectionTitle',
-                        ),
-                        description: t(
-                          discardLegacyConflicts
-                            ? 'settings.discardLegacyConflictsHelp'
-                            : 'settings.changeConnectionWithCopies',
-                        ),
-                        confirmText: t('settings.discardLegacyConflicts'),
-                        cancelText: t('settings.cancel'),
-                        variant: 'destructive',
-                      }))
-                    )
-                      return;
-                    await saveSyncConfig(
-                      {
-                        connection,
-                        automatic: draft.automatic,
-                      },
-                      { discardLegacyConflicts, discardCopyKeys: copyKeys },
-                    );
-                    form.reset(draft);
-                    setConnectionInfo({
-                      target: syncTarget(connection),
-                      automatic: draft.automatic,
-                    });
-                    setNeedsWebDavMigration(false);
-                    setEditing(false);
-                  } catch (reason) {
-                    form.setError('root', { message: errorMessage(reason) });
-                  }
-                })(event);
-              }}
+              onSubmit={saveConnection}
             >
               <fieldset disabled={formDisabled}>
                 {renderField('url', 'url', 'https://dav.jianguoyun.com/dav/')}

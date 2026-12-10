@@ -1,5 +1,7 @@
 import { AppError } from '@/lib/errors';
 import {
+  byOrder,
+  containerItems,
   normalizeUrl,
   emptyGroup,
   defaultSiteIcon,
@@ -75,8 +77,9 @@ export type Command =
   | { type: 'settings'; patch: Partial<SpaceSettings> }
   | { type: 'import-bookmarks'; groupId: string; items: BookmarkCandidate[] };
 
-const byOrder = (a: { order: number; id: string }, b: { order: number; id: string }) =>
-  a.order - b.order || a.id.localeCompare(b.id);
+function nextOrder(items: { order: number }[]) {
+  return items.reduce((next, item) => Math.max(next, item.order + 1), 0);
+}
 function changed(current = 0) {
   return { updatedAt: Math.max(Date.now(), current + 1), changeId: crypto.randomUUID() };
 }
@@ -115,14 +118,6 @@ function destination(space: SpaceData, target: Destination) {
 const at = (item: Site, target: Destination) =>
   item.groupId === target.groupId && item.folderId === target.folderId;
 
-function containerItems(space: SpaceData, target: Destination) {
-  return [
-    ...space.sites.filter((item) => at(item, target)),
-    ...(target.folderId === null
-      ? space.folders.filter((item) => item.groupId === target.groupId)
-      : []),
-  ];
-}
 function checkBefore(space: SpaceData, target: Destination, beforeId?: string) {
   if (beforeId && !containerItems(space, target).some((item) => item.id === beforeId))
     throw new AppError('messages.theSortTargetIsNotInTheDestination');
@@ -191,14 +186,11 @@ export function applyCommand(state: RayState, command: Command) {
         id: command.id,
         name,
         ...icon,
-        order:
-          Math.max(
-            -1,
-            ...(command.type === 'save-group'
-              ? space.groups
-              : containerItems(space, { groupId: command.groupId, folderId: null })
-            ).map((item) => item.order),
-          ) + 1,
+        order: nextOrder(
+          command.type === 'save-group'
+            ? space.groups
+            : containerItems(space, { groupId: command.groupId, folderId: null }),
+        ),
         createdAt: Date.now(),
         ...changed(deletedAt),
       };
@@ -365,9 +357,7 @@ export function applyCommand(state: RayState, command: Command) {
       space.sites.push({
         id: command.id,
         ...value,
-        order:
-          command.restore?.order ??
-          Math.max(-1, ...containerItems(space, command).map((entry) => entry.order)) + 1,
+        order: command.restore?.order ?? nextOrder(containerItems(space, command)),
         createdAt: command.restore?.createdAt ?? Date.now(),
         ...changed(deletedAt),
       });
@@ -451,13 +441,7 @@ export function applyCommand(state: RayState, command: Command) {
           id: crypto.randomUUID(),
           groupId: command.groupId,
           name: folderName,
-          order:
-            Math.max(
-              -1,
-              ...containerItems(space, { groupId: command.groupId, folderId: null }).map(
-                (item) => item.order,
-              ),
-            ) + 1,
+          order: nextOrder(containerItems(space, { groupId: command.groupId, folderId: null })),
           createdAt: Date.now(),
           ...changed(),
         };

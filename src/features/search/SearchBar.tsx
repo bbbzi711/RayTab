@@ -22,7 +22,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 
 const searchActionClass =
-  'rounded-full bg-transparent text-[color:var(--search-text)] opacity-78 hover:bg-transparent hover:opacity-100 hover:text-[color:var(--search-text)] focus-visible:opacity-100 data-[state=open]:bg-transparent data-[state=open]:opacity-100';
+  'rounded-full bg-transparent text-[color:var(--hud-ink)] opacity-78 hover:bg-transparent hover:opacity-100 hover:text-[color:var(--hud-ink)] focus-visible:opacity-100 data-[state=open]:bg-transparent data-[state=open]:opacity-100';
 
 export function SearchBar({ onManageEngines }: { onManageEngines?: () => void }) {
   const { t } = useTranslation();
@@ -159,7 +159,7 @@ export function SearchBar({ onManageEngines }: { onManageEngines?: () => void })
         name="q"
         aria-label={t('messages.searchQuery')}
         placeholder={t('messages.searchTheWeb')}
-        className="h-full flex-1 rounded-none border-0 bg-transparent px-2.5 text-[14px] text-inherit placeholder:text-[color:var(--search-placeholder)] focus-visible:ring-0"
+        className="h-full flex-1 rounded-none border-0 bg-transparent px-2.5 text-[14px] text-inherit placeholder:text-[color:var(--hud-ink-muted)] focus-visible:ring-0"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {

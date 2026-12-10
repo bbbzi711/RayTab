@@ -152,6 +152,33 @@ it('rejects insecure WebDAV addresses before replacing the working configuration
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('preserves both choices and the applied side when reading a legacy icon conflict', async () => {
+  const conflict = {
+    entity: 'site',
+    id: 'first',
+    field: 'iconId',
+    local: 'original-icon',
+    remote: null,
+    applied: 'remote',
+  };
+  await browser.storage.local.set({ 'raytab-sync-status': { conflicts: [conflict] } });
+  const status = await loadSyncStatus();
+  expect(status).toEqual({
+    schemaVersion: 1,
+    conflicts: [
+      {
+        ...conflict,
+        key: JSON.stringify(['site', 'first', 'icon']),
+        field: 'icon',
+        local: { source: 'resource', resourceId: 'original-icon' },
+        remote: { source: 'auto' },
+      },
+    ],
+  });
+  await browser.storage.local.set({ 'raytab-sync-status': status });
+  expect(await loadSyncStatus()).toEqual(status);
+});
+
 it('propagates a deletion without reviving the site on the next pull', async () => {
   const server = webDav();
   await synchronize('push');

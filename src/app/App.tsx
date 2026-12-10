@@ -11,7 +11,7 @@ import { Focus, FolderPlus, LayoutGrid, Plus, RefreshCw, Settings } from 'lucide
 import { Background } from '@/features/appearance/Background';
 import { nextFeaturedPhoto } from '@/features/appearance/wallpapers';
 import { NavigationPage, type NavigationHandle } from '@/features/navigation/NavigationPage';
-import { MoveDialog, NameDialog } from '@/features/navigation/NavigationDialogs';
+import { DeleteGroupDialog, NameDialog } from '@/features/navigation/NavigationDialogs';
 import { SearchBar } from '@/features/search/SearchBar';
 import { listGroups, type Group, type GroupIconName, type RayState } from '@/storage/model';
 import { selectEffectiveSettings, startRayTabStore, useRayTabStore } from '@/storage/store';
@@ -438,15 +438,10 @@ export default function App() {
           />
         )}
         {groupToMove && state && (
-          <MoveDialog
-            title={t('navigation.deleteNamedGroup', { name: groupToMove.name })}
-            description={t('messages.chooseAGroupToReceiveAllSitesAndFolders')}
+          <DeleteGroupDialog
+            group={groupToMove}
             groups={deletionDestinations(state, groupToMove)}
-            folders={[]}
             initialGroupId={state.local.activeGroup}
-            allowFolders={false}
-            destructive
-            confirmLabel={t('messages.deleteAndMoveContents')}
             onMove={async (destinationGroupId) => {
               const destination = groupTabs.find((group) => group.id === destinationGroupId);
               if (!destination) throw new AppError('messages.theDestinationGroupDoesNotExist');
@@ -455,7 +450,6 @@ export default function App() {
                 id: groupToMove.id,
                 destinationGroupId,
               });
-              return true;
             }}
             onClose={() => setGroupToMove(null)}
           />

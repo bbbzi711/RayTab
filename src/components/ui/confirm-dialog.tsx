@@ -26,21 +26,6 @@ interface ConfirmState extends ConfirmOptions {
   resolve: (value: boolean) => void;
 }
 
-/**
- * Hook that returns an imperative `confirm()` function and a `ConfirmDialog` node.
- *
- * Usage:
- * ```tsx
- * const [confirm, ConfirmDialog] = useConfirm();
- *
- * const handleDelete = async () => {
- *   if (!(await confirm({ title: '确定删除？', variant: 'destructive' }))) return;
- *   // proceed with deletion
- * };
- *
- * return <>{ConfirmDialog}<button onClick={handleDelete}>删除</button></>;
- * ```
- */
 export function useConfirm(): [(options: ConfirmOptions) => Promise<boolean>, React.ReactNode] {
   const { t } = useTranslation();
   const [state, setState] = React.useState<ConfirmState | null>(null);
@@ -110,4 +95,21 @@ export function useConfirm(): [(options: ConfirmOptions) => Promise<boolean>, Re
   ) : null;
 
   return [confirm, dialog];
+}
+
+export function useDiscardChanges(copy: 'navigation' | 'settings') {
+  const { t } = useTranslation();
+  const [confirm, dialog] = useConfirm();
+  const settings = copy === 'settings';
+  const discard = () =>
+    confirm({
+      title: t(settings ? 'settings.discardTitle' : 'messages.discardUnsavedChanges'),
+      description: t(
+        settings ? 'settings.discardDescription' : 'messages.yourChangesWillNotBeSaved',
+      ),
+      confirmText: t(settings ? 'settings.discard' : 'messages.discardChanges'),
+      cancelText: t(settings ? 'settings.keepEditing' : 'messages.keepEditing'),
+      variant: 'destructive',
+    });
+  return [discard, dialog] as const;
 }
