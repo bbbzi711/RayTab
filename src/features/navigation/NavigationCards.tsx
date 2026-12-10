@@ -1,5 +1,5 @@
 import { NavigationMenuItems, type NavigationAction } from './NavigationMenu';
-import { useSortable } from '@dnd-kit/sortable';
+import { useSortable, type AnimateLayoutChanges } from '@dnd-kit/sortable';
 import { useDroppable } from '@dnd-kit/core';
 import { Folder as FolderIcon } from 'lucide-react';
 import { useState, useRef, type ReactElement } from 'react';
@@ -28,6 +28,9 @@ function CardLabel({ title, children }: { title: string; children: ReactElement 
     </TooltipRoot>
   );
 }
+
+// After a committed drop, the next drag must hit the card at its new grid position.
+const animateWhileSorting: AnimateLayoutChanges = ({ isSorting }) => isSorting;
 
 type DragPresentation = Partial<
   Pick<
@@ -156,6 +159,7 @@ export function SiteCard(props: SiteCardProps) {
     transition,
     isDragging,
   } = useSortable({
+    animateLayoutChanges: animateWhileSorting,
     id: `site:${site.id}`,
     data: { type: 'site', site },
     disabled: disabledDrag,
@@ -179,11 +183,11 @@ export function FolderPreview({ sites }: { sites: Site[] }) {
   return (
     <span className="folder-preview relative flex items-center justify-center pointer-events-none">
       <span
-        className="folder-icon-frame absolute inset-0 grid place-content-center overflow-hidden rounded-[inherit]"
+        className="folder-icon-frame absolute inset-0 grid place-content-center place-items-center overflow-hidden rounded-[inherit]"
         data-count={Math.min(sites.length, 4)}
       >
         {sites.length === 0 ? (
-          <FolderIcon className="size-full fill-current/20" strokeWidth={1.7} />
+          <FolderIcon className="size-[72%] opacity-75" strokeWidth={1.75} aria-hidden="true" />
         ) : (
           sites.slice(0, 4).map((site) => <SiteIcon key={site.id} site={site} size="mini" />)
         )}
@@ -215,16 +219,11 @@ function FolderCardView({
   const cardNode = (
     <article
       data-navigation-object
+      data-folder-over={isCenterOver && !isDragging ? 'true' : undefined}
       ref={setNodeRef}
       {...listeners}
       onDragStart={(event) => event.preventDefault()}
-      className={cn(
-        'site-card group relative',
-        isDragging && 'opacity-0',
-        isCenterOver &&
-          !isDragging &&
-          '[&_.folder-preview]:ring-2 [&_.folder-preview]:ring-current',
-      )}
+      className={cn('site-card group relative', isDragging && 'opacity-0')}
       style={{
         transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
         transition,
@@ -280,6 +279,7 @@ export function FolderCard(props: FolderCardProps) {
     transition,
     isDragging,
   } = useSortable({
+    animateLayoutChanges: animateWhileSorting,
     id: `folder:${folder.id}`,
     data: { type: 'folder', folder },
     disabled: disabledDrag,

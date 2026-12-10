@@ -112,25 +112,40 @@
 }
 
 .settings-content {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 16px var(--settings-gutter) 28px;
-  background: transparent;
-  scrollbar-width: thin;
   container-type: inline-size;
 }
 
 .settings-content > .settings-panel-content {
+  grid-area: 1 / 1;
   display: grid;
-  min-width: 0;
+  align-content: start;
+  min-height: 0;
   gap: 18px;
-  outline-offset: 3px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  padding: 16px var(--settings-gutter) 28px;
+  outline-offset: -3px;
+  transition:
+    opacity 160ms var(--ease-standard),
+    visibility 0s;
 }
 
-.settings-panel-content[hidden] {
-  display: none;
+.settings-content > .settings-panel-content[inert] {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 160ms;
+}
+
+@starting-style {
+  .settings-content > .settings-panel-content {
+    opacity: 0;
+  }
 }
 
 .settings-content button:not([role='switch']) {
@@ -395,14 +410,12 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 10px;
-  padding: 11px 12px;
-  border: 1px dashed var(--preferences-line);
-  border-radius: 12px;
-  background: var(--glass-field-surface);
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
   cursor: pointer;
-  transition:
-    border-color var(--motion-fast) ease,
-    background-color var(--motion-fast) ease;
+  transition: opacity var(--motion-fast) ease;
 }
 
 .settings-file-surface > svg {
@@ -459,8 +472,9 @@
   }
 }
 
-.settings-file-picker:not([data-disabled]):hover .settings-file-surface {
+.settings-file-picker:not([data-disabled]):hover .settings-file-action {
   border-color: var(--preferences-accent);
+  color: var(--preferences-accent);
 }
 
 .settings-file-picker:focus-within .settings-file-surface {
@@ -570,11 +584,9 @@
 }
 
 .settings-clock-sub {
-  margin-bottom: 6px;
-  padding: 2px 10px;
-  border: 1px solid var(--settings-divider);
-  border-radius: 12px;
-  background: var(--glass-field-surface);
+  margin: 2px 0 8px 6px;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--settings-divider);
 }
 
 .settings-clock-sub .setting-control-row {

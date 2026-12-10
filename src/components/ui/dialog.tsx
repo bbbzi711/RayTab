@@ -7,15 +7,15 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 
 const dialogOverlayClass =
-  'fixed inset-0 z-50 bg-slate-950/36 backdrop-blur-[6px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0';
+  'fixed inset-0 z-50 bg-slate-950/36 backdrop-blur-[6px] data-[state=open]:duration-180 data-[state=closed]:duration-120 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0';
 
 const dialogSurfaceClass =
   'fixed z-50 rounded-[var(--radius-panel)] border border-[var(--glass-drawer-border)] bg-[var(--glass-drawer-surface)] text-foreground shadow-[var(--dialog-shadow)] backdrop-blur-2xl backdrop-saturate-150 outline-none';
 
 const centeredDialogClass = cn(
   dialogSurfaceClass,
-  'top-1/2 left-[calc(50%+var(--dialog-center-offset))] grid max-h-[calc(100dvh-32px)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-x-hidden overflow-y-auto duration-200 *:min-w-0 *:max-w-full',
-  'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
+  'top-1/2 left-[calc(50%+var(--dialog-center-offset))] grid max-h-[calc(100dvh-32px)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-x-hidden overflow-y-auto ease-[cubic-bezier(0.22,1,0.36,1)] *:min-w-0 *:max-w-full',
+  'data-[state=closed]:duration-120 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98 data-[state=open]:duration-180 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98',
 );
 const dialogLayoutClass =
   'w-[calc(100%-2rem)] px-7.5 py-7 sm:max-w-lg max-[480px]:px-5 max-[480px]:py-5.5 max-[380px]:px-4 max-[380px]:py-4.5 [@media(max-height:480px)]:max-h-[calc(100dvh-20px)] [@media(max-height:480px)]:py-4';
@@ -24,6 +24,23 @@ const dialogDescriptionClass = 'min-w-0 wrap-anywhere text-sm text-muted-foregro
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+}
+
+// Conditionally mounted editors release their parent state after Radix finishes the exit.
+function useDialogExit(onClose: () => void) {
+  const [open, setOpen] = React.useState(true);
+  const closing = React.useRef(false);
+  const close = () => {
+    closing.current = true;
+    setOpen(false);
+  };
+  const afterExit = () => {
+    if (closing.current) {
+      closing.current = false;
+      onClose();
+    }
+  };
+  return { open, close, afterExit };
 }
 
 function DialogTrigger({ ...props }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
@@ -175,6 +192,7 @@ function DialogDescription({
 }
 
 export {
+  useDialogExit,
   centeredDialogClass,
   dialogDescriptionClass,
   dialogLayoutClass,

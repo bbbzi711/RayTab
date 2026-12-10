@@ -1,6 +1,6 @@
 import type { Locator } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { addSite, addGroup, drag } from '../helpers';
+import { addSite, addGroup, drag, openSettings } from '../helpers';
 
 function names(items: Locator) {
   return items.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
@@ -86,4 +86,61 @@ test('a renamed group keeps its drag position and receives a site via the move s
   await page.reload();
   await expect.poll(() => names(home.or(group))).toEqual(['Research', '主页']);
   await expect(site).toHaveAttribute('href', url);
+});
+
+test('the side rail stays viewport-centered and clear of a scrolling grid across focus mode', async ({
+  newTab: page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  const settings = await openSettings(page, '数据');
+  const bookmarks = Array.from(
+    { length: 26 },
+    (_, i) => `<DT><A HREF="https://rail.example.test/${i}">Site ${i}</A>`,
+  );
+  await settings.getByRole('button', { name: '导入书签' }).click();
+  await settings.getByLabel('书签 HTML 文件').setInputFiles({
+    name: 'rail.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from('<!DOCTYPE NETSCAPE-Bookmark-file-1><DL>' + bookmarks.join('') + '</DL>'),
+  });
+  await settings.getByRole('button', { name: '预览文件' }).click();
+  await settings.getByRole('button', { name: '确认导入' }).click();
+  await expect(settings.getByRole('button', { name: '确认导入' })).toBeHidden();
+  await settings.getByRole('button', { name: '关闭' }).click();
+
+  const rail = page.locator('.home-group-rail');
+  const grid = page.getByTestId('site-navigation');
+  await expect(grid.getByRole('link')).toHaveCount(26);
+  for (const side of ['left', 'right'] as const) {
+    if (side === 'right') {
+      await openSettings(page, '布局');
+      await settings.getByRole('button', { name: '右侧', exact: true }).click();
+      await settings.getByRole('button', { name: '关闭' }).click();
+    }
+    await grid.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    expect(await grid.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    const checkPosition = async () => {
+      const box = await rail.boundingBox();
+      const gridBox = await grid.boundingBox();
+      expect(box).toBeTruthy();
+      expect(gridBox).toBeTruthy();
+      expect(box!.y + box!.height / 2).toBeCloseTo(300, 0);
+      if (side === 'left') {
+        expect(box!.x).toBe(16);
+        expect(box!.x + box!.width).toBeLessThan(gridBox!.x);
+      } else {
+        expect(box!.x + box!.width).toBe(784);
+        expect(gridBox!.x + gridBox!.width).toBeLessThan(box!.x);
+      }
+    };
+    await checkPosition();
+    await page.getByRole('button', { name: '进入简洁模式' }).click();
+    await expect(rail).toBeHidden();
+    await expect(grid).toBeHidden();
+    await page.getByRole('button', { name: '展开导航' }).click();
+    await expect(rail).toBeVisible();
+    await checkPosition();
+  }
 });

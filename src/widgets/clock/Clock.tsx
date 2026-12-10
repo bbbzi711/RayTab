@@ -61,10 +61,8 @@ export const Clock = memo(function Clock({
   const time = (
     <time
       className={cn(
-        'block tabular-nums text-[var(--home-clock-color,#fff)] leading-none',
-        compact
-          ? 'mb-2 text-[50px]/[1.05] font-light tracking-[-0.04em] sm:text-[66px]/[1.05]'
-          : 'mb-2.5 text-[68px] leading-none font-light tracking-[-0.04em] sm:text-[84px]',
+        'block tabular-nums text-[var(--home-clock-color,#fff)] leading-none font-light tracking-[-0.04em]',
+        compact ? 'mb-2 text-[50px] sm:text-[66px]' : 'mb-2.5 text-[68px] sm:text-[84px]',
       )}
       dateTime={now.toISOString()}
     >
@@ -98,7 +96,7 @@ export const Clock = memo(function Clock({
         <p
           className={cn(
             'flex items-center justify-center gap-2 font-medium tracking-[0.01em] text-[var(--home-date-color,#fff)] opacity-90',
-            compact ? 'text-[13px] sm:text-sm' : 'text-[13px] sm:text-[15px]',
+            compact ? 'text-[13px] sm:text-[14px]' : 'text-[13px] sm:text-[15px]',
           )}
         >
           {showDate && (

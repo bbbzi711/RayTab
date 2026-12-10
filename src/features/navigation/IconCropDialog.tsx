@@ -15,6 +15,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogExit,
 } from '@/components/ui/dialog';
 import { cropImage } from '@/lib/images';
 import { errorMessage } from '@/lib/errors';
@@ -39,6 +40,7 @@ export default function IconCropDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const dialog = useDialogExit(onClose);
   const id = useId();
   const form = useForm<z.infer<typeof cropSchema>>({ resolver: zodResolver(cropSchema) });
   const area = useWatch({ control: form.control, name: 'area' });
@@ -60,13 +62,15 @@ export default function IconCropDialog({
     };
   }, [image]);
   const close = () => {
-    if (!isSubmitting) onClose();
+    if (!isSubmitting) dialog.close();
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open={dialog.open} onOpenChange={(open) => !open && close()}>
       <DialogContent
+        inert={!dialog.open}
+        onCloseAutoFocus={dialog.afterExit}
         layout="custom"
-        className="left-1/2 w-[min(560px,calc(100vw-32px))] p-5.5 max-[480px]:w-[calc(100vw-20px)] max-[480px]:p-4 [@media(max-height:480px)]:max-h-[calc(100dvh-16px)] [@media(max-height:480px)]:px-4 [@media(max-height:480px)]:py-3.5 data-[state=open]:animate-none data-[state=closed]:animate-none"
+        className="left-1/2 w-[min(560px,calc(100vw-32px))] p-5.5 max-[480px]:w-[calc(100vw-20px)] max-[480px]:p-4 [@media(max-height:480px)]:max-h-[calc(100dvh-16px)] [@media(max-height:480px)]:px-4 [@media(max-height:480px)]:py-3.5 data-[state=open]:zoom-in-100 data-[state=closed]:zoom-out-100"
         closeLabel={t('messages.close')}
         showCloseButton={!isSubmitting}
         onOpenAutoFocus={(event) => {
@@ -80,7 +84,10 @@ export default function IconCropDialog({
           onSubmit={form.handleSubmit(async ({ area: selectedArea }) => {
             try {
               const cropped = await cropImage(image, selectedArea);
-              if (active.current) onApply(cropped);
+              if (active.current) {
+                onApply(cropped);
+                dialog.close();
+              }
             } catch (reason) {
               if (active.current) form.setError('root', { message: errorMessage(reason) });
             }

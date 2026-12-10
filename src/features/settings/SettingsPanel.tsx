@@ -3,7 +3,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   useImperativeHandle,
@@ -87,10 +86,7 @@ export default function SettingsPanel({
   const [hasSaved, setHasSaved] = useState(false);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const [confirm, confirmation] = useConfirm();
-  const content = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
-  const currentTab = useRef<SettingsTab>(initialTab);
-  const scrollPositions = useRef<Partial<Record<SettingsTab, number>>>({});
   const hasDraft = Object.values(drafts).some((draft) => draft.dirty);
   const busy = saving || Object.values(drafts).some((draft) => draft.busy);
   const canRetry = Object.keys(failedPatch).length > 0;
@@ -107,15 +103,9 @@ export default function SettingsPanel({
   }, [initialTab]);
 
   const changeTab = useCallback((tab: SettingsTab) => {
-    if (content.current) scrollPositions.current[currentTab.current] = content.current.scrollTop;
-    currentTab.current = tab;
     setActiveTab(tab);
     setVisited((current) => new Set([...current, tab]));
   }, []);
-
-  useLayoutEffect(() => {
-    content.current?.scrollTo({ top: scrollPositions.current[activeTab] ?? 0 });
-  }, [activeTab]);
 
   useEffect(
     () => () => {
@@ -278,7 +268,8 @@ export default function SettingsPanel({
         role="tabpanel"
         aria-labelledby={`settings-tab-${tab}`}
         className="settings-panel-content"
-        hidden={activeTab !== tab}
+        inert={activeTab !== tab}
+        aria-hidden={activeTab !== tab}
         tabIndex={0}
       >
         {children}
@@ -359,7 +350,7 @@ export default function SettingsPanel({
           </Button>
         </header>
 
-        <div className="settings-content flex-1" ref={content}>
+        <div className="settings-content flex-1">
           {failure && canRetry && (
             <p className="mb-3 wrap-anywhere text-xs leading-5 text-destructive" role="alert">
               {failure}

@@ -4,6 +4,7 @@ import {
   useMemo,
   useCallback,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   type Ref,
 } from 'react';
@@ -141,6 +142,7 @@ export function NavigationPage({
       ...(store.state?.spaces.private.folders ?? []),
     ]),
   );
+  const [renamingGroup, setRenamingGroup] = useState<string>();
   const groupStrip = useRef<HTMLDivElement>(null);
   const firstPublicGroup = groupTabs[0];
   const visibleTabs = groupTabs;
@@ -153,7 +155,7 @@ export function NavigationPage({
     }
   }, [active, activeGroup.id]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const strip = groupStrip.current;
     if (!strip) return;
     const update = () => {
@@ -166,15 +168,26 @@ export function NavigationPage({
       strip.toggleAttribute('data-overflow-start', offset > 1);
       strip.toggleAttribute('data-overflow-end', remaining - offset > 1);
     };
-    const observer = new ResizeObserver(update);
+    const selected = strip.querySelector<HTMLElement>('[aria-pressed="true"]')?.parentElement;
+    const measure = () => {
+      if (selected) {
+        strip.style.setProperty('--tab-x', selected.offsetLeft + 'px');
+        strip.style.setProperty('--tab-y', selected.offsetTop + 'px');
+        strip.style.setProperty('--tab-width', selected.offsetWidth + 'px');
+        strip.style.setProperty('--tab-height', selected.offsetHeight + 'px');
+      }
+      update();
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(strip);
+    for (const tab of strip.children) observer.observe(tab);
     strip.addEventListener('scroll', update, { passive: true });
-    update();
+    measure();
     return () => {
       observer.disconnect();
       strip.removeEventListener('scroll', update);
     };
-  }, [visibleTabs.length, settings.sidebarMode, settings.sidebarPosition]);
+  }, [activeGroup.id, visibleTabs, renamingGroup, settings.sidebarMode, settings.sidebarPosition]);
 
   const rootItems = useMemo<RootItem[]>(() => {
     const folders = space.folders
@@ -221,7 +234,6 @@ export function NavigationPage({
   const [editorDestination, setEditorDestination] = useState<
     { spaceId: SpaceId; groupId: string; folderId: string | null } | undefined
   >();
-  const [renamingGroup, setRenamingGroup] = useState<string>();
   const [renamingId, setRenamingId] = useState<string>();
   const renamingFolder = Boolean(selectedFolderId && selectedFolderId === renamingId);
   const [nameTarget, setNameTarget] = useState<{ type: 'folder'; item?: Folder } | null>(null);
@@ -759,7 +771,7 @@ export function NavigationPage({
         <div
           data-testid="site-navigation"
           className={cn(
-            'min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-2 pb-8',
+            'site-navigation min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-2 pb-8',
             !showGrid && 'hidden',
           )}
         >

@@ -22,7 +22,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 
 const searchActionClass =
-  'rounded-full text-[color:var(--search-text)] hover:bg-[var(--search-action-hover)] hover:text-[color:var(--search-text)]';
+  'rounded-full bg-transparent text-[color:var(--search-text)] opacity-78 hover:bg-transparent hover:opacity-100 hover:text-[color:var(--search-text)] focus-visible:opacity-100 data-[state=open]:bg-transparent data-[state=open]:opacity-100';
 
 export function SearchBar({
   spaceId,
@@ -108,7 +108,10 @@ export function SearchBar({
                 useBrowserSearch ? BROWSER_SEARCH_ENGINE : engine.id,
                 engine.name,
               )}
-              <ChevronDown className="ui-icon-compact" aria-hidden="true" />
+              <ChevronDown
+                className="ui-icon-compact transition-transform duration-150 [[data-state=open]_&]:rotate-180"
+                aria-hidden="true"
+              />
             </Button>
           </DropdownMenuTrigger>
         </Tooltip>
@@ -165,16 +168,17 @@ export function SearchBar({
         className="h-full flex-1 rounded-none border-0 bg-transparent px-2.5 text-[14px] text-inherit placeholder:text-[color:var(--search-placeholder)] focus-visible:ring-0"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          if (query) {
+            event.preventDefault();
+            setQuery('');
+          } else {
+            event.currentTarget.blur();
+          }
+        }}
         autoComplete="off"
       />
-      {query.length === 0 && (
-        <kbd
-          aria-hidden="true"
-          className="pointer-events-none mr-1 hidden h-6 min-w-6 items-center justify-center rounded-full border border-[var(--hud-border)] bg-[var(--hud-pill-hover)] px-1.5 font-mono text-[11px] font-medium text-[color:var(--search-placeholder)] sm:inline-flex"
-        >
-          /
-        </kbd>
-      )}
       {query.length > 0 && (
         <Tooltip content={t('messages.clear')} side="top">
           <Button
@@ -201,8 +205,8 @@ export function SearchBar({
           size="icon"
           className={cn(
             searchActionClass,
-            'duration-[140ms] disabled:opacity-35',
-            query.trim() && 'bg-[var(--hud-pill-active)]',
+            'duration-[140ms] disabled:opacity-30',
+            query.trim() && 'opacity-100',
           )}
         >
           <ArrowRight className="ui-icon-action" aria-hidden="true" />

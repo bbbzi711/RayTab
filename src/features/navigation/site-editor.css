@@ -66,10 +66,8 @@
   display: grid;
   min-width: 0;
   gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--glass-card-border);
-  border-radius: 14px;
-  background: var(--glass-card-surface);
+  padding-top: 14px;
+  border-top: 1px solid var(--glass-card-border);
 }
 .site-edit-icon-workspace {
   display: grid;

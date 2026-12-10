@@ -24,6 +24,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogExit,
 } from '@/components/ui/dialog';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { selectEffectiveSettings, useRayTabStore } from '@/storage/store';
@@ -95,6 +96,7 @@ export function SiteEditor({
   onClose,
 }: SiteEditorProps) {
   const { t } = useTranslation();
+  const dialog = useDialogExit(onClose);
   const id = useId();
   const dispatch = useRayTabStore((store) => store.dispatch);
   const settings = useRayTabStore(useShallow((store) => selectEffectiveSettings(store, 'normal')))!;
@@ -269,6 +271,22 @@ export function SiteEditor({
       (!form.getValues('websiteResourceId') ? !iconEdited.current : !sameIconHost(requestedUrl))
     );
   };
+  useEffect(() => {
+    const raw = values.url?.trim() ?? '';
+    if (!raw || busy || submitting.current) return;
+    let host = '';
+    try {
+      host = new URL(normalizeUrl(raw)).hostname;
+    } catch {
+      return;
+    }
+    if (!host.includes('.')) return;
+    const timer = window.setTimeout(() => {
+      if (active.current && !submitting.current && shouldAutoFetch()) void autoFetch(true);
+    }, 450);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [values.url, destination.groupId]);
   const requestClose = async () => {
     if (busy) return;
     if (
@@ -282,7 +300,7 @@ export function SiteEditor({
       }))
     )
       return;
-    onClose();
+    dialog.close();
   };
   const autoFetch = async (automatic = false) => {
     const requestedUrl = form.getValues('url');
@@ -472,7 +490,7 @@ export function SiteEditor({
               initialDestination.current = destination;
               pendingFocus.current = 'url';
               form.reset();
-            } else onClose();
+            } else dialog.close();
           }
         } catch (reason) {
           if (active.current) form.setError('root', { message: errorMessage(reason) });
@@ -536,8 +554,10 @@ export function SiteEditor({
             },
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && void requestClose()}>
+    <Dialog open={dialog.open} onOpenChange={(open) => !open && void requestClose()}>
       <DialogContent
+        inert={!dialog.open}
+        onCloseAutoFocus={dialog.afterExit}
         layout="custom"
         className="site-edit-dialog left-1/2 flex w-[min(480px,calc(100vw-32px))] overflow-hidden max-[380px]:w-[calc(100vw-20px)] [@media(max-height:480px)]:max-h-[calc(100dvh-16px)]"
         overlayClassName="bg-slate-950/40 backdrop-blur-[3px]"
@@ -1029,7 +1049,6 @@ export function SiteEditor({
                     'original',
                   );
                 }
-                setCropImage(undefined);
               }}
             />
           </Suspense>

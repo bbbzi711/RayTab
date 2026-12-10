@@ -355,10 +355,8 @@ export default function App() {
               <div
                 data-testid="desktop"
                 className={cn(
-                  'desktop-workspace relative w-full flex flex-col items-center transition-[padding] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]',
-                  !navigationVisible
-                    ? 'min-h-screen pt-[118px] px-4 pb-8'
-                    : 'desktop-workspace--navigation',
+                  'desktop-workspace relative w-full flex flex-col items-center',
+                  navigationVisible && 'desktop-workspace--navigation',
                 )}
               >
                 <div className="desktop-content w-full mx-auto flex flex-col">
@@ -380,7 +378,7 @@ export default function App() {
                       />
                     )}
                     {settings.showSearch && (
-                      <div className="desktop-search pointer-events-none relative z-20 w-full flex justify-center mt-[29px] [&>*]:pointer-events-auto">
+                      <div className="desktop-search pointer-events-none relative z-20 w-full flex justify-center [&>*]:pointer-events-auto">
                         <SearchBar
                           spaceId="normal"
                           onManageEngines={() =>
@@ -393,12 +391,7 @@ export default function App() {
 
                   {/* 导航卡片区域 */}
                   <div
-                    className={cn(
-                      'desktop-navigation relative z-10 mt-[clamp(12px,2.4vh,20px)] flex w-full flex-col transition-opacity',
-                      !navigationVisible
-                        ? 'invisible pointer-events-none max-h-0 overflow-hidden opacity-0'
-                        : 'opacity-100',
-                    )}
+                    className="desktop-navigation relative z-10 flex w-full flex-col"
                     inert={!navigationVisible}
                   >
                     <NavigationPage

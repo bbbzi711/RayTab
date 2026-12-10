@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogExit,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -187,6 +188,7 @@ export function NameDialog({
   onClose,
 }: NameDialogProps) {
   const { t } = useTranslation();
+  const dialog = useDialogExit(onClose);
   const id = useId();
   const [confirm, confirmDialog] = useConfirm();
   const { control, register, handleSubmit, setError, formState } = useForm<
@@ -209,7 +211,7 @@ export function NameDialog({
       }))
     )
       return;
-    onClose();
+    dialog.close();
   };
   const form = (
     <form
@@ -217,7 +219,7 @@ export function NameDialog({
         try {
           await onSave(name, icon);
           toast.success(t('navigation.saved'));
-          onClose();
+          dialog.close();
         } catch (reason) {
           setError('root', { message: errorMessage(reason) });
         }
@@ -306,7 +308,7 @@ export function NameDialog({
   );
   if (anchor)
     return (
-      <Popover.Root open modal onOpenChange={(open) => !open && void requestClose()}>
+      <Popover.Root open={dialog.open} modal onOpenChange={(open) => !open && void requestClose()}>
         <Popover.Anchor virtualRef={{ current: anchor }} />
         <Popover.Portal>
           <Popover.Content
@@ -314,8 +316,10 @@ export function NameDialog({
             side="right"
             sideOffset={8}
             collisionPadding={10}
-            className="z-50 max-h-[var(--radix-popover-content-available-height)] w-[min(18rem,calc(100vw-20px))] overflow-auto rounded-2xl border border-[var(--glass-drawer-border)] bg-[var(--glass-drawer-surface)] p-4 text-foreground shadow-[var(--dialog-shadow)] backdrop-blur-2xl"
+            className="z-50 max-h-[var(--radix-popover-content-available-height)] w-[min(18rem,calc(100vw-20px))] overflow-auto rounded-2xl border border-[var(--glass-drawer-border)] bg-[var(--glass-drawer-surface)] p-4 text-foreground shadow-[var(--dialog-shadow)] backdrop-blur-2xl data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-100"
+            inert={!dialog.open}
             onCloseAutoFocus={(event) => {
+              dialog.afterExit();
               event.preventDefault();
               anchor.focus({ preventScroll: true });
             }}
@@ -327,8 +331,10 @@ export function NameDialog({
       </Popover.Root>
     );
   return (
-    <Dialog open onOpenChange={(open) => !open && void requestClose()}>
+    <Dialog open={dialog.open} onOpenChange={(open) => !open && void requestClose()}>
       <DialogContent
+        inert={!dialog.open}
+        onCloseAutoFocus={dialog.afterExit}
         closeLabel={t('messages.close')}
         showCloseButton={!isSubmitting}
         aria-describedby={undefined}
@@ -370,6 +376,7 @@ export function MoveDialog({
   onClose,
 }: MoveDialogProps) {
   const { t } = useTranslation();
+  const dialog = useDialogExit(onClose);
   const id = useId();
   const validGroups = groups
     .filter((group) => group.id !== excludeGroupId)
@@ -405,11 +412,13 @@ export function MoveDialog({
     location.folderId === initialLocation.folderId;
   const requestClose = () => {
     if (isSubmitting) return;
-    onClose();
+    dialog.close();
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && void requestClose()}>
+    <Dialog open={dialog.open} onOpenChange={(open) => !open && void requestClose()}>
       <DialogContent
+        inert={!dialog.open}
+        onCloseAutoFocus={dialog.afterExit}
         closeLabel={t('messages.close')}
         showCloseButton={!isSubmitting}
         {...(!description ? { 'aria-describedby': undefined } : {})}
@@ -420,7 +429,7 @@ export function MoveDialog({
               const moved = await onMove(location.groupId, location.folderId);
               if (moved === 'cancelled') return;
               if (moved) toast.success(t(destructive ? 'messages.deleted' : 'navigation.moved'));
-              onClose();
+              dialog.close();
             } catch (reason) {
               setError('root', { message: errorMessage(reason) });
             }
