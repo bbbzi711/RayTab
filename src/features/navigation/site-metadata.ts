@@ -160,6 +160,21 @@ function structuredSiteLogos(elements: MetadataElement[], pageUrl: string, base:
   return urls;
 }
 
+function cleanSiteTitle(rawTitle: string, pageUrl: string): string {
+  const parsed = new URL(pageUrl);
+  const cleanHost = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+  const isRootPage = /^\/(?:index\.[a-z]+)?$/i.test(parsed.pathname);
+  if (isRootPage && KNOWN_DOMAINS[cleanHost]) return KNOWN_DOMAINS[cleanHost];
+  const trimmed = rawTitle.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return formatDomainTitle(parsed.hostname);
+  if (trimmed.length <= 6) return trimmed;
+  // Strip noisy SEO taglines separated by common delimiters (e.g. "Brand - Tagline", "Brand | Tagline", "Brand: Tagline", "Brand, the ...").
+  const stripped = trimmed
+    .split(/\s+(?:[-–—|·•])\s+|\s*[:：]\s+|,\s+|\s*\([^)]*干杯[^)]*\)/)[0]
+    ?.trim();
+  return stripped && stripped.length >= 2 ? stripped : trimmed;
+}
+
 export function extractSiteMetadata(html: string, pageUrl: string): SiteMetadata {
   const elements = metadataElements(html);
   const meta = (attribute: 'name' | 'property', value: string) =>
@@ -175,12 +190,13 @@ export function extractSiteMetadata(html: string, pageUrl: string): SiteMetadata
         .href,
       pageUrl,
     ) ?? pageUrl;
-  const title =
+  const rawTitle =
     meta('property', 'og:site_name') ||
     meta('name', 'application-name') ||
     meta('property', 'og:title') ||
     elements.find((element) => element.tag === 'title')?.text.trim() ||
-    formatDomainTitle(new URL(pageUrl).hostname);
+    '';
+  const title = cleanSiteTitle(rawTitle, pageUrl);
   const icons = elements
     .filter(
       (element) =>
@@ -397,12 +413,17 @@ export type WebsiteIconResult = {
 };
 
 /** Prefer usable official artwork, falling back to the website's own favicon. */
-export async function resolveWebsiteIcon(rawUrl: string): Promise<WebsiteIconResult> {
+export async function resolveWebsiteIcon(
+  rawUrl: string,
+  externalSignal?: AbortSignal,
+): Promise<WebsiteIconResult> {
   const url = normalizeUrl(rawUrl);
   const website = new URL(url);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
-  const signal = controller.signal;
+  const signal = externalSignal
+    ? AbortSignal.any([externalSignal, controller.signal])
+    : controller.signal;
   // Keep a usable fallback ready even if optional discovery exhausts the lookup budget.
   const fallback = fetchIcon(siteFaviconUrl(url)!, signal);
   const result = (

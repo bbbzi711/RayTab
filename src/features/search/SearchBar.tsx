@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { toast } from 'sonner';
-import { ArrowRight, ChevronDown, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Settings2, X } from 'lucide-react';
 import { selectEffectiveSettings, useRayTabStore } from '@/storage/store';
 import { BROWSER_SEARCH_ENGINE, browserSearchEnabled, type SpaceId } from '@/storage/model';
 import { AppError, errorMessage } from '@/lib/errors';
@@ -15,14 +15,22 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from '@/components/ui/dropdown-menu';
 
 const searchActionClass =
-  'rounded-full text-[color:var(--search-text)] hover:bg-[var(--search-action-hover)] hover:text-[color:var(--surface-text)]';
+  'rounded-full text-[color:var(--search-text)] hover:bg-[var(--search-action-hover)] hover:text-[color:var(--search-text)]';
 
-export function SearchBar({ spaceId }: { spaceId: SpaceId }) {
+export function SearchBar({
+  spaceId,
+  onManageEngines,
+}: {
+  spaceId: SpaceId;
+  onManageEngines?: () => void;
+}) {
   const { t } = useTranslation();
   const settings = useRayTabStore(useShallow((store) => selectEffectiveSettings(store, spaceId)))!;
   const dispatch = useRayTabStore((store) => store.dispatch);
@@ -138,6 +146,15 @@ export function SearchBar({ spaceId }: { spaceId: SpaceId }) {
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
+          {onManageEngines && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onManageEngines}>
+                <Settings2 aria-hidden="true" />
+                {t('settings.manageSearchEngines')}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <Input
@@ -145,11 +162,19 @@ export function SearchBar({ spaceId }: { spaceId: SpaceId }) {
         name="q"
         aria-label={t('messages.searchQuery')}
         placeholder={t('messages.searchTheWeb')}
-        className="h-full flex-1 rounded-none border-0 bg-transparent px-2.25 text-inherit placeholder:text-[color:color-mix(in_srgb,currentColor_62%,transparent)] focus-visible:ring-0"
+        className="h-full flex-1 rounded-none border-0 bg-transparent px-2.5 text-[14px] text-inherit placeholder:text-[color:var(--search-placeholder)] focus-visible:ring-0"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         autoComplete="off"
       />
+      {query.length === 0 && (
+        <kbd
+          aria-hidden="true"
+          className="pointer-events-none mr-1 hidden h-6 min-w-6 items-center justify-center rounded-full border border-[var(--hud-border)] bg-[var(--hud-pill-hover)] px-1.5 font-mono text-[11px] font-medium text-[color:var(--search-placeholder)] sm:inline-flex"
+        >
+          /
+        </kbd>
+      )}
       {query.length > 0 && (
         <Tooltip content={t('messages.clear')} side="top">
           <Button
@@ -170,10 +195,15 @@ export function SearchBar({ spaceId }: { spaceId: SpaceId }) {
       <Tooltip content={t('messages.search')} side="bottom">
         <Button
           type="submit"
+          disabled={!query.trim()}
           aria-label={t('messages.search')}
           variant="ghost"
           size="icon"
-          className={searchActionClass}
+          className={cn(
+            searchActionClass,
+            'duration-[140ms] disabled:opacity-35',
+            query.trim() && 'bg-[var(--hud-pill-active)]',
+          )}
         >
           <ArrowRight className="ui-icon-action" aria-hidden="true" />
         </Button>

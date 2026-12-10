@@ -31,7 +31,7 @@
       "httpsRequired": "同步仅支持 HTTPS 地址，请编辑连接后重试。",
       "redirectBlocked": "同步服务要求跳转，已停止请求以保护凭据和备份。请编辑连接，填写服务提供的最终 HTTPS 地址。",
       "protectedGroupConflict": "加密分组有同步冲突，请选择要保留的版本。",
-      "resolveBeforeProtecting": "请先到「同步备份」处理这些内容的本机副本或待处理冲突，再开启加密。"
+      "resolveBeforeProtecting": "请先到「设置 → 偏好数据」处理这些内容的本机副本或待处理冲突，再开启加密。"
     },
     "remoteStatus": "远端服务返回 {{status}}",
     "missingBackupResource": "备份需要的资源 {{id}} 不存在",

@@ -18,8 +18,6 @@
     "organize": "整理",
     "move": "移动",
     "rename": "重命名",
-    "dissolveThisFolder": "确定解散文件夹？",
-    "sitesInThisFolderWillMoveToTheCurrentGroupAndRemain": "文件夹内的网站将被移出到当前分组，不会被删除。",
     "dissolveFolder": "解散",
     "moveEarlier": "前移",
     "moveLater": "后移",
@@ -56,7 +54,7 @@
     "addSite": "添加网站",
     "settings": "设置",
     "browserBookmarkAccessWasNotGranted": "未授予读取浏览器书签的权限",
-    "addAnother": "继续添加",
+    "addAnother": "保存并继续",
     "name": "名称",
     "url": "网址",
     "autoFetch": "自动获取",
@@ -69,7 +67,6 @@
     "deleteSelectedSites": "确定删除所选网站？",
     "done": "完成",
     "delete": "删除",
-    "deleteThisSite": "确定删除网站？",
     "discardUnsavedChanges": "放弃未保存的更改？",
     "cancel": "取消",
     "save": "保存",
@@ -122,6 +119,7 @@
     "protectedPrivateAutomaticSyncUnavailable": "包含加密分组时，请解锁后手动同步。仅同步未加密分组时可开启自动同步。",
     "browserSearchEngine": "默认",
     "browserSearchReloadRequired": "请在 chrome://extensions 重新加载 RayTab 扩展，再打开新标签页。",
-    "browserSearchUnavailable": "当前扩展无法调用浏览器默认搜索。"
+    "browserSearchUnavailable": "当前扩展无法调用浏览器默认搜索。",
+    "continueAdding": "继续添加"
   }
 }

@@ -31,7 +31,7 @@
       "httpsRequired": "Sync requires an HTTPS URL. Edit the connection and try again.",
       "redirectBlocked": "The sync service requested a redirect. The request was stopped to protect credentials and backups. Edit the connection using the final HTTPS URL provided by the service.",
       "protectedGroupConflict": "Encrypted groups have conflicting changes. Choose which version to keep.",
-      "resolveBeforeProtecting": "Review local copies or pending conflicts for these items in Sync & backup before encrypting them."
+      "resolveBeforeProtecting": "Review local copies or pending conflicts for these items in Settings → General before encrypting them."
     },
     "remoteStatus": "The remote service returned {{status}}",
     "missingBackupResource": "Required backup resource {{id}} is missing",

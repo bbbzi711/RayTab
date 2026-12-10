@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from '@/lib/zod';
@@ -63,7 +63,7 @@ export function WallpaperForm({
   useEffect(() => () => reset({ url: '' }), [reset]);
   return (
     <form
-      className="settings-form grid min-w-0 gap-3.5 text-sm"
+      className="settings-form grid min-w-0 gap-2 text-sm"
       noValidate
       onSubmit={form.handleSubmit(async (values) => {
         try {
@@ -78,20 +78,32 @@ export function WallpaperForm({
         }
       })}
     >
-      <label>
-        {t('settings.onlineWallpaper')}
-        <Input
-          {...form.register('url')}
-          placeholder="https://example.com/wallpaper.jpg"
-          aria-invalid={Boolean(errors.url)}
-          disabled={isSubmitting}
-        />
-      </label>
+      <div className="grid min-w-0 gap-1.5">
+        <label htmlFor="online-wallpaper-url" className="text-xs font-medium text-muted-foreground">
+          {t('settings.onlineWallpaper')}
+        </label>
+        <div className="flex min-w-0 items-center gap-2">
+          <Input
+            id="online-wallpaper-url"
+            className="h-8 min-w-0 flex-1 text-xs"
+            {...form.register('url')}
+            placeholder="https://example.com/wallpaper.jpg"
+            aria-invalid={Boolean(errors.url)}
+            disabled={isSubmitting}
+          />
+          <Button
+            type="submit"
+            variant="outline"
+            size="sm"
+            className="h-8 shrink-0 px-3 text-xs"
+            disabled={isSubmitting}
+          >
+            {t(isSubmitting ? 'settings.saving' : 'settings.useWallpaper')}
+          </Button>
+        </div>
+      </div>
       <FormError error={errors.url} />
       <FormError error={errors.root} />
-      <Button type="submit" variant="outline" size="sm" disabled={isSubmitting}>
-        {t(isSubmitting ? 'settings.saving' : 'settings.useWallpaper')}
-      </Button>
     </form>
   );
 }
@@ -116,25 +128,35 @@ export function LocalWallpaperForm({
   });
   const file = useWatch({ control: form.control, name: 'file' });
   const { isSubmitting, errors } = form.formState;
-  // RHF cannot compare FileList to an empty default; an empty picker is not an unsaved edit.
-  useDraftStatus('local-wallpaper', Boolean(file?.length), isSubmitting, report);
+  const [applying, setApplying] = useState(false);
+  const busy = isSubmitting || applying;
+  useDraftStatus('local-wallpaper', false, busy, report);
   const { reset } = form;
   useEffect(() => () => reset(), [reset]);
+
+  const applyFile = async (picked: File) => {
+    setApplying(true);
+    form.clearErrors();
+    try {
+      const { id, blob } = await prepareImage(picked, 'wallpaper');
+      await save(
+        { background: 'custom', wallpaperId: id, onlineWallpaperUrl: undefined },
+        new Map([[id, blob]]),
+      );
+      form.reset();
+    } catch (reason) {
+      form.setError('root', { message: errorMessage(reason) });
+    } finally {
+      setApplying(false);
+    }
+  };
+
   return (
     <form
-      className="settings-form grid min-w-0 gap-3.5 text-sm"
+      className="settings-form grid min-w-0 gap-2.5 text-sm"
       noValidate
       onSubmit={form.handleSubmit(async ({ file }) => {
-        try {
-          const { id, blob } = await prepareImage(file[0], 'wallpaper');
-          await save(
-            { background: 'custom', wallpaperId: id, onlineWallpaperUrl: undefined },
-            new Map([[id, blob]]),
-          );
-          form.reset();
-        } catch (reason) {
-          form.setError('root', { message: errorMessage(reason) });
-        }
+        await applyFile(file[0]);
       })}
     >
       <SettingsFilePicker
@@ -142,15 +164,18 @@ export function LocalWallpaperForm({
         format="PNG · JPG · WebP"
         file={file}
         accept="image/png,image/jpeg,image/webp"
-        registration={form.register('file')}
-        disabled={isSubmitting}
-        invalid={Boolean(errors.file)}
+        registration={form.register('file', {
+          onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+            const picked = event.target.files?.[0];
+            if (picked) void applyFile(picked);
+          },
+        })}
+        disabled={busy}
+        invalid={Boolean(errors.file || errors.root)}
+        actionLabel={busy ? t('settings.saving') : undefined}
       />
       <FormError error={errors.file && { message: t('settings.chooseWallpaperFile') }} />
       <FormError error={errors.root} />
-      <Button type="submit" variant="outline" size="sm" disabled={isSubmitting}>
-        {t(isSubmitting ? 'settings.saving' : 'settings.useLocalWallpaper')}
-      </Button>
     </form>
   );
 }
@@ -166,6 +191,7 @@ export function SearchEngineSettings({
 }) {
   const { t } = useTranslation();
   const [editingId, setEditingId] = useState<string>();
+  const [editorOpen, setEditorOpen] = useState(false);
   const editorHeading = useRef<HTMLHeadingElement>(null);
   const [confirm, confirmation] = useConfirm();
   const schema = useMemo(
@@ -188,10 +214,11 @@ export function SearchEngineSettings({
   useDraftStatus('search-engine', isDirty, busy, report);
   const { reset, setFocus } = form;
   useEffect(() => {
-    if (editingId) setFocus('name');
-  }, [editingId, setFocus]);
+    if (editorOpen) setFocus('name');
+  }, [editorOpen, editingId, setFocus]);
   useEffect(() => () => reset({ name: '', url: '' }), [reset]);
-  const edit = async (id?: string) => {
+
+  const openEditorFor = async (id?: string, show = true) => {
     if (busy) return;
     if (
       isDirty &&
@@ -206,11 +233,12 @@ export function SearchEngineSettings({
       return;
     const engine = settings.searchEngines.find((item) => item.id === id);
     setEditingId(id);
+    setEditorOpen(show);
     form.reset({ name: engine?.name ?? '', url: engine?.url ?? '' });
-    if (!id) editorHeading.current?.focus();
   };
+
   return (
-    <div className="grid min-w-0 gap-3">
+    <div className="grid min-w-0 gap-3 pt-1">
       <ul className="search-engine-list divide-y divide-border">
         {settings.searchEngines.map((engine) => (
           <li className="search-engine-row" key={engine.id}>
@@ -232,7 +260,7 @@ export function SearchEngineSettings({
               disabled={busy}
               aria-label={t('settings.editNamed', { name: engine.name })}
               title={t('settings.editNamed', { name: engine.name })}
-              onClick={() => void edit(engine.id)}
+              onClick={() => void openEditorFor(engine.id, true)}
             >
               <Pencil className="ui-icon-action" aria-hidden="true" />
             </Button>
@@ -278,8 +306,8 @@ export function SearchEngineSettings({
                     });
                     if (editingId === id) {
                       setEditingId(undefined);
+                      setEditorOpen(false);
                       form.reset({ name: '', url: '' });
-                      editorHeading.current?.focus();
                     }
                     removal.reset({ id: '' });
                   } catch (reason) {
@@ -293,80 +321,99 @@ export function SearchEngineSettings({
           </li>
         ))}
       </ul>
-      <div className="grid min-w-0 gap-3 border-t border-border pt-4">
-        <h4 ref={editorHeading} tabIndex={-1} className="text-sm font-semibold">
-          {t(editingId ? 'settings.editSearchEngine' : 'settings.addSearchEngine')}
-        </h4>
-        <form
-          aria-label={t('settings.editSearchEngine')}
-          className="settings-form grid min-w-0 gap-3.5 text-sm"
-          noValidate
-          onSubmit={form.handleSubmit(async (values) => {
-            try {
-              const engine = { ...values, id: editingId ?? crypto.randomUUID() };
-              await save({
-                searchEngines: editingId
-                  ? settings.searchEngines.map((item) => (item.id === editingId ? engine : item))
-                  : [...settings.searchEngines, engine],
-              });
-              setEditingId(undefined);
-              form.reset({ name: '', url: '' });
-              editorHeading.current?.focus();
-            } catch (reason) {
-              form.setError('root', { message: errorMessage(reason) });
-            }
-          })}
-        >
-          <label>
-            {t('settings.engineName')}
-            <Input
-              {...form.register('name')}
-              maxLength={80}
-              aria-invalid={Boolean(errors.name)}
-              disabled={busy}
-            />
-          </label>
-          <FormError error={errors.name} />
-          <div className="grid min-w-0 gap-1.5">
+
+      {!editorOpen ? (
+        <div className="pt-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-full"
+            disabled={busy || settings.searchEngines.length >= 20}
+            onClick={() => void openEditorFor(undefined, true)}
+          >
+            <Plus className="ui-icon-action" aria-hidden="true" />
+            {t('settings.addSearchEngine')}
+          </Button>
+        </div>
+      ) : (
+        <div className="grid min-w-0 gap-3 border-t border-border pt-3">
+          <h4
+            ref={editorHeading}
+            tabIndex={-1}
+            className="text-xs font-semibold text-muted-foreground"
+          >
+            {t(editingId ? 'settings.editSearchEngine' : 'settings.addSearchEngine')}
+          </h4>
+          <form
+            aria-label={t('settings.editSearchEngine')}
+            className="settings-form grid min-w-0 gap-3 text-sm"
+            noValidate
+            onSubmit={form.handleSubmit(async (values) => {
+              try {
+                const engine = { ...values, id: editingId ?? crypto.randomUUID() };
+                await save({
+                  searchEngines: editingId
+                    ? settings.searchEngines.map((item) => (item.id === editingId ? engine : item))
+                    : [...settings.searchEngines, engine],
+                });
+                setEditingId(undefined);
+                setEditorOpen(false);
+                form.reset({ name: '', url: '' });
+              } catch (reason) {
+                form.setError('root', { message: errorMessage(reason) });
+              }
+            })}
+          >
             <label>
-              {t('settings.engineUrl')}
+              {t('settings.engineName')}
               <Input
-                {...form.register('url')}
-                placeholder="https://example.com/search?q=%s"
-                aria-describedby="settings-engine-url-help"
-                aria-invalid={Boolean(errors.url)}
+                {...form.register('name')}
+                maxLength={80}
+                aria-invalid={Boolean(errors.name)}
                 disabled={busy}
               />
             </label>
-            <FormError error={errors.url} />
-            <p id="settings-engine-url-help" className="text-xs leading-5 text-muted-foreground">
-              {t('settings.engineHelp')}
-            </p>
-          </div>
-          <FormError error={errors.root} />
-          <div className="settings-form-actions">
-            <Button
-              type="submit"
-              variant="outline"
-              size="sm"
-              disabled={busy || (!editingId && settings.searchEngines.length >= 20)}
-            >
-              {t(editingId ? 'settings.save' : 'settings.add')}
-            </Button>
-            {(editingId || isDirty) && (
+            <FormError error={errors.name} />
+            <div className="grid min-w-0 gap-1.5">
+              <label>
+                {t('settings.engineUrl')}
+                <Input
+                  {...form.register('url')}
+                  placeholder="https://example.com/search?q=%s"
+                  aria-describedby="settings-engine-url-help"
+                  aria-invalid={Boolean(errors.url)}
+                  disabled={busy}
+                />
+              </label>
+              <FormError error={errors.url} />
+              <p id="settings-engine-url-help" className="text-xs leading-5 text-muted-foreground">
+                {t('settings.engineHelp')}
+              </p>
+            </div>
+            <FormError error={errors.root} />
+            <div className="settings-form-actions">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 disabled={busy}
-                onClick={() => void edit()}
+                onClick={() => void openEditorFor(undefined, false)}
               >
                 {t('settings.cancel')}
               </Button>
-            )}
-          </div>
-        </form>
-      </div>
+              <Button
+                type="submit"
+                variant="default"
+                size="sm"
+                disabled={busy || (!editingId && settings.searchEngines.length >= 20)}
+              >
+                {t(editingId ? 'settings.save' : 'settings.add')}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
       {confirmation}
     </div>
   );

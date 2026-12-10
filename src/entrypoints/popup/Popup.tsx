@@ -25,7 +25,6 @@ import {
   type Site,
 } from '@/storage/model';
 import { startRayTabStore, useRayTabStore } from '@/storage/store';
-import { useUnlockedSync } from '@/sync/use-unlocked-sync';
 import { listGroupTabs } from '@/storage/group-privacy';
 import { AppError, errorMessage, storedErrorMessage } from '@/lib/errors';
 import { prepareImage } from '@/lib/images';
@@ -54,27 +53,50 @@ type IconDraft = {
   resource?: { id: string; blob: Blob };
 };
 
+async function fetchDraft(
+  url: string,
+  lookupUrl: string,
+  signal?: AbortSignal,
+): Promise<IconDraft | undefined> {
+  const { resolveWebsiteIcon } = await import('@/features/navigation/site-metadata');
+  signal?.throwIfAborted();
+  const { icon } = await resolveWebsiteIcon(lookupUrl, signal);
+  if (!icon || signal?.aborted) return;
+  const resource = await prepareImage(icon, 'icon');
+  return {
+    url,
+    icon: { source: 'auto', resourceId: resource.id },
+    background: defaultSiteIconBackground,
+    resource,
+  };
+}
+
 export default function Popup() {
   const { t } = useTranslation();
   const error = useRayTabStore((store) => store.error);
   const state = useRayTabStore((store) => store.state);
   const settings = state?.normalSettings;
-  const groups = useMemo(() => (state ? listGroupTabs(state) : []), [state]);
-  const savedGroupId = state?.local.activeGroup[state.local.activeSpace];
+  const groups = useMemo(
+    () => (state ? listGroupTabs(state).filter((group) => group.spaceId === 'normal') : []),
+    [state],
+  );
+  const savedGroupId = state?.local.activeGroup.normal;
   const activeGroupId = groups.find((group) => group.id === savedGroupId)?.id ?? groups[0]?.id;
-  const [password, setPassword] = useState('');
   const dispatch = useRayTabStore((store) => store.dispatch);
   const refresh = useRayTabStore((store) => store.refresh);
   useEffect(startRayTabStore, []);
-  useUnlockedSync(Boolean(state?.privateSecurity.protected && !state.privateSecurity.locked));
   const [saved, setSaved] = useState(false);
-  const [page, setPage] = useState({ title: '', url: '' });
+  const [page, setPage] = useState({ title: '', url: '', incognito: false });
   const [fetchingIcon, setFetchingIcon] = useState(false);
   const [iconFailure, setIconFailure] = useState<{ url: string; detail?: string }>();
   const active = useRef(true);
   const submitting = useRef(false);
   const siteId = useRef<string | undefined>(undefined);
   const iconDraft = useRef<IconDraft | undefined>(undefined);
+  const prefetch = useRef<{ url: string; task: Promise<IconDraft | undefined> } | undefined>(
+    undefined,
+  );
+  const [preview, setPreview] = useState<{ url: string; image: string }>();
   const form = useForm<Fields>({
     resolver: zodResolver(schema),
     defaultValues: { title: '', url: '', location: '' },
@@ -106,6 +128,7 @@ export default function Popup() {
               .slice(0, 80)
               .replace(/[\uD800-\uDBFF]$/, ''),
             url: tab?.url ?? '',
+            incognito: Boolean(tab?.incognito),
           });
       })
       .catch(() => {
@@ -142,6 +165,47 @@ export default function Popup() {
   const selectedGroup = groups.find((group) => group.id === selectedGroupId);
   const title = form.watch('title');
   const url = form.watch('url');
+  const canPrefetch =
+    selectedGroup?.spaceId === 'normal' &&
+    !selectedGroup.hidden &&
+    !state?.spaces.normal.groups.find((group) => group.id === selectedGroupId)?.manualIconFetchOnly;
+  const previewUrl =
+    canPrefetch && !page.incognito && !saved && url === page.url && /^https?:\/\//i.test(url)
+      ? url
+      : undefined;
+  useEffect(() => {
+    setPreview(undefined);
+    if (!previewUrl) return;
+    let normalized: string;
+    try {
+      normalized = normalizeUrl(previewUrl);
+    } catch {
+      return;
+    }
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    let objectUrl: string | undefined;
+    // Automatic discovery needs only the site's origin, even when the tab URL contains tokens.
+    const task = fetchDraft(normalized, new URL(normalized).origin, controller.signal).catch(
+      () => undefined,
+    );
+    const request = { url: normalized, task };
+    prefetch.current = request;
+    void task.then((draft) => {
+      if (controller.signal.aborted || !active.current) return;
+      if (draft?.resource) {
+        objectUrl = URL.createObjectURL(draft.resource.blob);
+        setPreview({ url: previewUrl, image: objectUrl });
+      } else if (prefetch.current === request) prefetch.current = undefined;
+    });
+    window.addEventListener('pagehide', cancel);
+    return () => {
+      cancel();
+      window.removeEventListener('pagehide', cancel);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (prefetch.current === request) prefetch.current = undefined;
+    };
+  }, [previewUrl, selectedGroupId]);
   const openRayTab = async () => {
     try {
       await browser.tabs.create({ url: browser.runtime.getURL('/newtab.html') });
@@ -158,37 +222,24 @@ export default function Popup() {
       const location = destinationSchema.parse(JSON.parse(data.location));
       const group = groups.find((candidate) => candidate.id === location.groupId);
       if (!group) throw new AppError('messages.theDestinationGroupDoesNotExist');
-      if (group.encrypted && useRayTabStore.getState().state?.privateSecurity.locked) {
-        await useRayTabStore.getState().unlockPrivate(password, true);
-        setPassword('');
-      }
       let draft = iconDraft.current;
       const storedGroup = useRayTabStore
         .getState()
-        .state?.spaces[group.spaceId].groups.find((item) => item.id === group.id);
+        .state?.spaces.normal.groups.find((item) => item.id === group.id);
       if (!storedGroup) throw new AppError('messages.theDestinationGroupDoesNotExist');
-      if (withoutIcon || group.spaceId === 'private' || storedGroup.manualIconFetchOnly) {
+      if (withoutIcon || storedGroup.manualIconFetchOnly) {
         draft = { url: data.url, icon: defaultSiteIcon, background: defaultSiteIconBackground };
       } else if (draft?.url !== data.url) {
         setIconFailure(undefined);
         setFetchingIcon(true);
         try {
-          const { resolveWebsiteIcon } = await import('@/features/navigation/site-metadata');
+          const pending = prefetch.current;
+          draft = await (pending?.url === data.url ? pending.task : fetchDraft(data.url, data.url));
           if (!isCurrent()) return;
-          const metadata = await resolveWebsiteIcon(data.url);
-          if (!isCurrent()) return;
-          if (!metadata.icon) {
+          if (!draft) {
             setIconFailure({ url: requestedUrl });
             return;
           }
-          const resource = metadata.icon ? await prepareImage(metadata.icon, 'icon') : undefined;
-          if (!isCurrent()) return;
-          draft = {
-            url: data.url,
-            icon: resource ? { source: 'auto', resourceId: resource.id } : defaultSiteIcon,
-            background: defaultSiteIconBackground,
-            resource,
-          };
           iconDraft.current = draft;
         } catch (reason) {
           if (isCurrent()) setIconFailure({ url: requestedUrl, detail: errorMessage(reason) });
@@ -258,9 +309,11 @@ export default function Popup() {
         </div>
       ) : (
         <>
-          <header className="flex items-center justify-between border-b border-border pb-3">
-            <div className="flex items-center gap-1.5 text-base font-semibold tracking-tight">
-              <RayTabMark className="size-6 text-primary" />
+          <header className="flex items-center justify-between border-b border-[var(--glass-card-border)] pb-3">
+            <div className="flex items-center gap-2 text-[15px] font-semibold tracking-tight">
+              <span className="grid size-6.5 place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs">
+                <RayTabMark className="size-4" />
+              </span>
               <span>RayTab</span>
             </div>
           </header>
@@ -290,7 +343,7 @@ export default function Popup() {
                     setSaved(false);
                   }}
                 >
-                  {t('messages.addAnother')}
+                  {t('messages.continueAdding')}
                 </Button>
                 <Button type="button" onClick={() => void openRayTab()}>
                   <ExternalLink className="ui-icon-action" aria-hidden="true" />
@@ -300,7 +353,7 @@ export default function Popup() {
             </div>
           ) : (
             <>
-              <div className="popup-preview mt-3.5 flex items-center gap-3 rounded-lg border border-border bg-muted px-3 py-2.5">
+              <div className="popup-preview mt-3.5 flex items-center gap-3 rounded-xl border border-[var(--glass-card-border)] bg-[var(--glass-card-surface)] px-3 py-2.5">
                 <SiteIcon
                   site={{
                     title,
@@ -308,6 +361,7 @@ export default function Popup() {
                     icon: defaultSiteIcon,
                     iconBackground: defaultSiteIconBackground,
                   }}
+                  previewUrl={preview && preview.url === previewUrl ? preview.image : undefined}
                   size="preview"
                   radius={settings.iconRadius}
                 />
@@ -325,27 +379,27 @@ export default function Popup() {
                 noValidate
               >
                 <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="title">{t('messages.name')}</Label>
-                  <Input
-                    id="title"
-                    autoFocus
-                    maxLength={80}
-                    {...form.register('title')}
-                    aria-invalid={Boolean(errors.title)}
-                    disabled={isSubmitting}
-                  />
-                  {fieldError(errors.title?.message)}
-                </div>
-                <div className="flex flex-col gap-1.5">
                   <Label htmlFor="url">{t('messages.url')}</Label>
                   <Input
                     id="url"
+                    autoFocus
                     placeholder="https://example.com"
                     {...form.register('url')}
                     aria-invalid={Boolean(errors.url)}
                     disabled={isSubmitting}
                   />
                   {fieldError(errors.url?.message)}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="title">{t('messages.name')}</Label>
+                  <Input
+                    id="title"
+                    maxLength={80}
+                    {...form.register('title')}
+                    aria-invalid={Boolean(errors.title)}
+                    disabled={isSubmitting}
+                  />
+                  {fieldError(errors.title?.message)}
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="location">{t('messages.saveTo')}</Label>
@@ -359,10 +413,9 @@ export default function Popup() {
                         <NativeSelectOption
                           value={JSON.stringify({ groupId: group.id, folderId: null })}
                         >
-                          {group.encrypted ? '🔒 ' : ''}
                           {group.name}
                         </NativeSelectOption>
-                        {state.spaces[group.spaceId].folders
+                        {state.spaces.normal.folders
                           .filter((folder) => folder.groupId === group.id)
                           .sort((a, b) => a.order - b.order)
                           .map((folder) => (
@@ -378,19 +431,6 @@ export default function Popup() {
                   </NativeSelect>
                   {fieldError(errors.location?.message)}
                 </div>
-                {selectedGroup?.encrypted && state.privateSecurity.locked && (
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="group-password">{t('messages.privateGroupPassword')}</Label>
-                    <Input
-                      id="group-password"
-                      type="password"
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                      disabled={isSubmitting}
-                    />
-                  </div>
-                )}
                 {errors.root?.message && (
                   <p role="alert" className="text-xs text-destructive">
                     {errors.root.message}

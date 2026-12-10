@@ -1,5 +1,5 @@
 import { z } from '@/lib/zod';
-import { normalizeUrl, siteSchema } from '@/storage/model';
+import { normalizeUrl, siteSchema, groupIconSchema } from '@/storage/model';
 
 export const destinationSchema = siteSchema.pick({ groupId: true, folderId: true });
 export type Destination = z.infer<typeof destinationSchema>;
@@ -9,7 +9,7 @@ const nameValue = z
   .trim()
   .min(1, 'navigation.invalidName')
   .max(80, 'navigation.invalidName');
-export const nameSchema = z.object({ name: nameValue });
+export const nameSchema = z.object({ name: nameValue, icon: groupIconSchema.optional() });
 
 const siteEditorDraftSchema = siteSchema.pick({ iconBackground: true }).extend({
   title: nameValue,

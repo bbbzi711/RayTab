@@ -44,7 +44,7 @@ export function SettingsSection({ title, children }: { title?: string; children:
           {title}
         </h3>
       )}
-      <div className="settings-section-body grid min-w-0 gap-1 rounded-xl border border-border bg-(--preferences-surface) px-(--settings-card-inset) py-2">
+      <div className="settings-section-body grid min-w-0 gap-0.5 rounded-[16px] border border-[var(--glass-card-border)] bg-[var(--glass-card-surface)] px-(--settings-card-inset) py-1.5 shadow-[inset_0_1px_0_var(--glass-drawer-highlight)]">
         {children}
       </div>
     </section>
@@ -59,6 +59,7 @@ export function SettingsFilePicker({
   registration,
   disabled,
   invalid,
+  actionLabel,
 }: {
   label: string;
   accept: string;
@@ -67,6 +68,7 @@ export function SettingsFilePicker({
   registration: UseFormRegisterReturn;
   disabled: boolean;
   invalid: boolean;
+  actionLabel?: string;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -92,7 +94,8 @@ export function SettingsFilePicker({
           {showFormat && <small id={id + '-format'}>{format}</small>}
         </span>
         <span className="settings-file-action" aria-hidden="true">
-          {t(file?.length ? 'settings.dataTasks.changeFile' : 'settings.dataTasks.chooseFile')}
+          {actionLabel ??
+            t(file?.length ? 'settings.dataTasks.changeFile' : 'settings.dataTasks.chooseFile')}
         </span>
       </label>
     </div>
@@ -232,7 +235,7 @@ export function RangeSetting({
 }) {
   const id = useId();
   return (
-    <div className="setting-range grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pt-2 text-[13px] leading-5">
+    <div className="setting-range grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 text-[13px] leading-5">
       <label id={id}>{label}</label>
       <Slider
         className="col-span-2 row-start-2"

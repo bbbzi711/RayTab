@@ -1,10 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import { chromium, type BrowserContextOptions, type LaunchOptions } from '@playwright/test';
-import { fixtureSpki } from './sync/tls-fixture.ts';
 
 export const extensionPath = fileURLToPath(new URL('../.output/chrome-mv3', import.meta.url));
 
-type ExtensionBrowserOptions = Pick<LaunchOptions, 'headless' | 'args'> &
+type ExtensionBrowserOptions = Pick<LaunchOptions, 'headless'> &
   Pick<BrowserContextOptions, 'viewport' | 'locale'>;
 
 export async function launchExtensionContext(options: ExtensionBrowserOptions) {
@@ -23,13 +22,9 @@ export async function launchExtensionContext(options: ExtensionBrowserOptions) {
     ...(executablePath ? { executablePath } : { channel: 'chromium' }),
     ...options,
     ignoreDefaultArgs: executablePath ? ['--disable-extensions'] : undefined,
-    args: [
-      ...(executablePath
-        ? ['--enable-unsafe-extension-debugging']
-        : [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`]),
-      `--ignore-certificate-errors-spki-list=${fixtureSpki}`,
-      ...(options.args ?? []),
-    ],
+    args: executablePath
+      ? ['--enable-unsafe-extension-debugging']
+      : [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
   });
   if (executablePath) {
     try {

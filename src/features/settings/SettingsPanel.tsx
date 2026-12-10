@@ -10,7 +10,8 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { SlidersHorizontal, Grid2X2, Palette, House, Layers3, Cloud, X } from 'lucide-react';
+import { ChevronDown, Cloud, LayoutGrid, Palette, SlidersHorizontal, X } from 'lucide-react';
+import { ToggleGroup } from 'radix-ui';
 import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -20,7 +21,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { selectEffectiveSettings, useRayTabStore } from '@/storage/store';
 import { errorMessage } from '@/lib/errors';
 import type { SpaceSettings } from '@/storage/model';
-import { PasswordForm, SearchEngineSettings, type SaveSettings } from './SettingsForms';
+import { SearchEngineSettings, type SaveSettings } from './SettingsForms';
 import {
   RangeSetting,
   SettingsSection,
@@ -35,36 +36,38 @@ import './settings.css';
 const SyncSettings = lazy(() =>
   import('./SyncSettings').then((module) => ({ default: module.SyncSettings })),
 );
-const BookmarkImport = lazy(() =>
-  import('./DataSettings').then((module) => ({ default: module.BookmarkImport })),
-);
 
 const settingsPartition = 'normal';
-const tabs = ['general', 'icons', 'wallpaper', 'home', 'groups', 'sync'] as const;
+export const settingsTabs = ['appearance', 'layout', 'general', 'data'] as const;
+export type SettingsTab = (typeof settingsTabs)[number];
+
 const tabIcons = {
+  appearance: Palette,
+  layout: LayoutGrid,
   general: SlidersHorizontal,
-  icons: Grid2X2,
-  wallpaper: Palette,
-  home: House,
-  groups: Layers3,
-  sync: Cloud,
+  data: Cloud,
 };
-type SettingsTab = (typeof tabs)[number];
+
+const radiusPresets = [
+  ['square', 12],
+  ['rounded', 24],
+  ['circle', 50],
+] as const;
 
 export type SettingsHandle = { canClose: () => Promise<boolean> };
 
 export default function SettingsPanel({
   ref,
   onClose,
-  onUnlockGroups,
-  groupManagement,
   importGroupId,
+  initialTab = 'appearance',
+  expandSearchEngines = false,
 }: {
   ref?: Ref<SettingsHandle>;
   onClose: () => void;
-  onUnlockGroups: () => void;
-  groupManagement: ReactNode;
   importGroupId?: string;
+  initialTab?: SettingsTab;
+  expandSearchEngines?: boolean;
 }) {
   const { t } = useTranslation();
   const settings = useRayTabStore(
@@ -74,12 +77,9 @@ export default function SettingsPanel({
   const dispatch = useRayTabStore((store) => store.dispatch);
   const previewSettings = useRayTabStore((store) => store.previewSettings);
   const clearPreview = useRayTabStore((store) => store.clearSettingsPreview);
-  const protectedPrivate = useRayTabStore((store) => store.state?.privateSecurity.protected);
-  const privateLocked = useRayTabStore((store) => store.state?.privateSecurity.locked);
-  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
-  const [showBookmarkImport, setShowBookmarkImport] = useState(false);
-  const [showPasswordForms, setShowPasswordForms] = useState(false);
-  const [visited, setVisited] = useState<Set<SettingsTab>>(() => new Set(['general']));
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [showSearchEngines, setShowSearchEngines] = useState(expandSearchEngines);
+  const [visited, setVisited] = useState<Set<SettingsTab>>(() => new Set([initialTab]));
   const [drafts, setDrafts] = useState<Record<string, { dirty: boolean; busy: boolean }>>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -89,7 +89,7 @@ export default function SettingsPanel({
   const [confirm, confirmation] = useConfirm();
   const content = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
-  const currentTab = useRef<SettingsTab>('general');
+  const currentTab = useRef<SettingsTab>(initialTab);
   const scrollPositions = useRef<Partial<Record<SettingsTab, number>>>({});
   const hasDraft = Object.values(drafts).some((draft) => draft.dirty);
   const busy = saving || Object.values(drafts).some((draft) => draft.busy);
@@ -103,8 +103,8 @@ export default function SettingsPanel({
         : undefined;
 
   useEffect(() => {
-    tabRefs.current.general?.focus({ preventScroll: true });
-  }, []);
+    tabRefs.current[initialTab]?.focus({ preventScroll: true });
+  }, [initialTab]);
 
   const changeTab = useCallback((tab: SettingsTab) => {
     if (content.current) scrollPositions.current[currentTab.current] = content.current.scrollTop;
@@ -195,7 +195,7 @@ export default function SettingsPanel({
   useImperativeHandle(ref, () => ({ canClose }));
 
   const numberRange = (
-    key: 'maxCardsPerRow' | 'iconSpacing' | 'overlay' | 'iconRadius',
+    key: 'maxCardsPerRow' | 'overlay',
     min: number,
     max: number,
     step: number,
@@ -233,8 +233,11 @@ export default function SettingsPanel({
 
   const iconSizePatch = (size: number) => {
     const cardSize = Math.max(80, Math.min(160, Math.round((size * 2) / 5) * 5));
-    return { cardSize, iconSizeRatio: Math.max(0.28, size / cardSize) };
+    const iconSpacing = Math.round(Math.max(14, Math.min(34, size * 0.42)) / 2) * 2;
+    return { cardSize, iconSizeRatio: Math.max(0.28, size / cardSize), iconSpacing };
   };
+  const activeRadiusPreset =
+    settings.iconRadius <= 16 ? 'square' : settings.iconRadius >= 40 ? 'circle' : 'rounded';
 
   const retry = () => {
     const pending = useRayTabStore.getState().settingsPreview;
@@ -248,20 +251,20 @@ export default function SettingsPanel({
   };
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
-    const currentIndex = tabs.indexOf(activeTab);
+    const currentIndex = settingsTabs.indexOf(activeTab);
     let nextIndex = -1;
-    if (event.key === 'ArrowDown') {
-      nextIndex = (currentIndex + 1) % tabs.length;
-    } else if (event.key === 'ArrowUp') {
-      nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (currentIndex + 1) % settingsTabs.length;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (currentIndex - 1 + settingsTabs.length) % settingsTabs.length;
     } else if (event.key === 'Home') {
       nextIndex = 0;
     } else if (event.key === 'End') {
-      nextIndex = tabs.length - 1;
+      nextIndex = settingsTabs.length - 1;
     }
     if (nextIndex >= 0) {
       event.preventDefault();
-      const nextTab = tabs[nextIndex];
+      const nextTab = settingsTabs[nextIndex];
       changeTab(nextTab);
       tabRefs.current[nextTab]?.focus();
     }
@@ -283,45 +286,11 @@ export default function SettingsPanel({
     );
 
   return (
-    <div className="settings-panel-root relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="settings-header shrink-0">
-        <div className="settings-brand" aria-label="RayTab">
-          <span className="settings-brand-mark" aria-hidden="true">
-            <RayTabMark className="size-4" />
-          </span>
-          <span>RayTab</span>
-        </div>
-        <div className="settings-heading">
-          <h1 className="text-base font-semibold leading-5 tracking-tight">
-            <span className="sr-only">{t('settings.title')} · </span>
-            {t('settings.tabs.' + activeTab)}
-          </h1>
-          <div
-            className={saveStatus ? 'settings-autosave' : 'sr-only'}
-            role="status"
-            aria-label={t('settings.saveStatus')}
-          >
-            {saveStatus ? t(saveStatus) : hasSaved && t('settings.saved')}
-            {canRetry && (
-              <Button type="button" variant="ghost" size="xs" disabled={saving} onClick={retry}>
-                {t('settings.retry')}
-              </Button>
-            )}
-          </div>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="settings-close"
-          aria-label={t('settings.close')}
-          onClick={onClose}
-        >
-          <X className="ui-icon-action" aria-hidden="true" />
-        </Button>
-      </header>
-
-      <div className="settings-workspace grid min-h-0 min-w-0 flex-1">
+    <div className="settings-panel-root relative flex min-h-0 min-w-0 flex-1">
+      <aside className="settings-rail shrink-0">
+        <span className="settings-brand-mark" aria-hidden="true">
+          <RayTabMark className="size-4" />
+        </span>
         <nav
           className="settings-tabs-nav"
           role="tablist"
@@ -329,35 +298,68 @@ export default function SettingsPanel({
           aria-orientation="vertical"
           onKeyDown={handleTabKeyDown}
         >
-          {tabs.map((tab) => {
+          {settingsTabs.map((tab) => {
             const Icon = tabIcons[tab];
             return (
-              <Button
+              <button
                 key={tab}
                 ref={(el) => {
                   tabRefs.current[tab] = el;
                 }}
                 role="tab"
                 type="button"
-                variant="tab"
-                size="navigation"
                 id={`settings-tab-${tab}`}
                 aria-selected={activeTab === tab}
                 aria-controls={`settings-tabpanel-${tab}`}
                 tabIndex={activeTab === tab ? 0 : -1}
-                className="settings-nav-tab min-w-0 w-full gap-1.5 px-1.5"
+                className="settings-nav-tab"
                 onClick={() => changeTab(tab)}
               >
-                <Icon className="size-4" aria-hidden="true" />
-                <span className="min-w-0 whitespace-normal text-left leading-4">
-                  {t('settings.tabs.' + tab)}
-                </span>
-              </Button>
+                <Icon className="size-[17px] shrink-0" aria-hidden="true" />
+                <span className="truncate">{t('settings.tabs.' + tab)}</span>
+              </button>
             );
           })}
         </nav>
+      </aside>
 
-        <div className="settings-content" ref={content}>
+      <div className="settings-main flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="settings-header shrink-0">
+          <div className="settings-heading">
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <h1 className="text-[15px] font-semibold leading-5 tracking-tight">
+                {t('settings.tabs.' + activeTab)}
+              </h1>
+              <div
+                className={saveStatus ? 'settings-autosave' : 'sr-only'}
+                role="status"
+                aria-label={t('settings.saveStatus')}
+              >
+                {saveStatus ? t(saveStatus) : hasSaved && t('settings.saved')}
+                {canRetry && (
+                  <Button type="button" variant="ghost" size="xs" disabled={saving} onClick={retry}>
+                    {t('settings.retry')}
+                  </Button>
+                )}
+              </div>
+            </div>
+            <p className="text-[11.5px] leading-4 text-muted-foreground">
+              {t('settings.tabDescriptions.' + activeTab)}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            className="settings-close"
+            aria-label={t('settings.close')}
+            onClick={onClose}
+          >
+            <X className="ui-icon-action" aria-hidden="true" />
+          </Button>
+        </header>
+
+        <div className="settings-content flex-1" ref={content}>
           {failure && canRetry && (
             <p className="mb-3 wrap-anywhere text-xs leading-5 text-destructive" role="alert">
               {failure}
@@ -365,47 +367,7 @@ export default function SettingsPanel({
           )}
 
           {panel(
-            'general',
-            <SettingsSection>
-              <SettingsSelect
-                label={t('settings.fields.language')}
-                value={settings.language}
-                options={[
-                  ['zh-CN', '简体中文'],
-                  ['en', 'English'],
-                ]}
-                onChange={(value) => update({ language: value as SpaceSettings['language'] })}
-              />
-              {toggle('openInNewTab')}
-            </SettingsSection>,
-          )}
-
-          {panel(
-            'icons',
-            <>
-              <SettingsSection title={t('settings.sections.iconAppearance')}>
-                <RangeSetting
-                  label={t('settings.iconSize')}
-                  value={Math.round(settings.cardSize * settings.iconSizeRatio)}
-                  min={22}
-                  max={104}
-                  step={1}
-                  format={(value) => value + 'px'}
-                  onPreview={(value) => preview(iconSizePatch(value))}
-                  onCommit={(value) => update(iconSizePatch(value))}
-                />
-                {numberRange('iconRadius', 0, 50, 1, (value) => value + '%')}
-                {toggle('showSiteTitle')}
-              </SettingsSection>
-              <SettingsSection title={t('settings.sections.layout')}>
-                {numberRange('iconSpacing', 8, 48, 2, (value) => value + 'px')}
-                {numberRange('maxCardsPerRow', 4, 12, 1)}
-              </SettingsSection>
-            </>,
-          )}
-
-          {panel(
-            'wallpaper',
+            'appearance',
             <>
               <SettingsSection title={t('settings.theme')}>
                 <ThemeSetting value={settings.theme} onChange={(theme) => update({ theme })} />
@@ -425,124 +387,157 @@ export default function SettingsPanel({
           )}
 
           {panel(
-            'home',
+            'layout',
             <>
-              <SettingsSection title={t('settings.sections.search')}>
-                {toggle('showSearch')}
+              <SettingsSection title={t('settings.sections.iconAppearance')}>
+                <RangeSetting
+                  label={t('settings.iconSize')}
+                  value={Math.round(settings.cardSize * settings.iconSizeRatio)}
+                  min={22}
+                  max={104}
+                  step={1}
+                  format={(value) => value + 'px'}
+                  onPreview={(value) => preview(iconSizePatch(value))}
+                  onCommit={(value) => update(iconSizePatch(value))}
+                />
+                <div className="grid gap-2 py-2">
+                  <span className="text-[13px] font-[450]">{t('settings.fields.iconRadius')}</span>
+                  <ToggleGroup.Root
+                    type="multiple"
+                    orientation="horizontal"
+                    className="settings-segmented grid-cols-3"
+                    aria-label={t('settings.fields.iconRadius')}
+                    value={[activeRadiusPreset]}
+                    onValueChange={(next) => {
+                      const selected = next.at(-1);
+                      const match = radiusPresets.find(([key]) => key === selected);
+                      if (match) update({ iconRadius: match[1] });
+                    }}
+                  >
+                    {radiusPresets.map(([key]) => (
+                      <ToggleGroup.Item key={key} value={key} className="settings-segmented-item">
+                        {t('settings.iconRadiusPresets.' + key)}
+                      </ToggleGroup.Item>
+                    ))}
+                  </ToggleGroup.Root>
+                </div>
+                {numberRange('maxCardsPerRow', 4, 12, 1)}
+                {toggle('showSiteTitle')}
               </SettingsSection>
+
               <SettingsSection title={t('settings.sections.clock')}>
+                <div className="grid gap-2 py-2">
+                  <span className="text-[13px] font-[450]">{t('settings.sidebar')}</span>
+                  <ToggleGroup.Root
+                    type="multiple"
+                    orientation="horizontal"
+                    className="settings-segmented grid-cols-3"
+                    aria-label={t('settings.sidebar')}
+                    value={[settings.sidebarMode]}
+                    onValueChange={(next) => {
+                      const selected = next.at(-1);
+                      if (selected)
+                        update({ sidebarMode: selected as SpaceSettings['sidebarMode'] });
+                    }}
+                  >
+                    {(['always', 'auto', 'hidden'] as const).map((mode) => (
+                      <ToggleGroup.Item key={mode} value={mode} className="settings-segmented-item">
+                        {t('settings.sidebarModes.' + mode)}
+                      </ToggleGroup.Item>
+                    ))}
+                  </ToggleGroup.Root>
+                </div>
+                {settings.sidebarMode !== 'hidden' && (
+                  <div className="grid gap-2 py-2">
+                    <span className="text-[13px] font-[450]">{t('settings.sidebarPosition')}</span>
+                    <ToggleGroup.Root
+                      type="multiple"
+                      orientation="horizontal"
+                      className="settings-segmented grid-cols-3"
+                      aria-label={t('settings.sidebarPosition')}
+                      value={[settings.sidebarPosition]}
+                      onValueChange={(next) => {
+                        const selected = next.at(-1);
+                        if (selected)
+                          update({
+                            sidebarPosition: selected as SpaceSettings['sidebarPosition'],
+                          });
+                      }}
+                    >
+                      {(['left', 'center', 'right'] as const).map((position) => (
+                        <ToggleGroup.Item
+                          key={position}
+                          value={position}
+                          className="settings-segmented-item"
+                        >
+                          {t('settings.sidebarPositions.' + position)}
+                        </ToggleGroup.Item>
+                      ))}
+                    </ToggleGroup.Root>
+                  </div>
+                )}
+                {toggle('showSearch')}
                 {toggle('showClock')}
-                {toggle('hour12')}
-                {toggle('showDate')}
-                {toggle('showLunar')}
-                {toggle('showGreeting')}
-              </SettingsSection>
-              <SettingsSection title={t('settings.manageSearchEngines')}>
-                <SearchEngineSettings settings={savedSettings} save={save} report={report} />
+                {settings.showClock && (
+                  <div className="settings-clock-sub">
+                    {toggle('hour12')}
+                    {toggle('showDate')}
+                    {toggle('showLunar')}
+                    {toggle('showGreeting')}
+                  </div>
+                )}
               </SettingsSection>
             </>,
           )}
 
           {panel(
-            'groups',
-            <SettingsSection>
-              <div>
-                <div className="group-settings-row">
-                  <h2 className="text-sm font-semibold">{t('settings.sections.groups')}</h2>
-                  <Button
-                    type="button"
-                    variant={showBookmarkImport ? 'secondary' : 'outline'}
-                    size="form-action"
-                    className="justify-self-end text-center"
-                    disabled={busy}
-                    aria-expanded={showBookmarkImport}
-                    aria-controls="group-bookmark-import"
-                    onClick={() => setShowBookmarkImport(!showBookmarkImport)}
-                  >
-                    {t('settings.importBookmarks')}
-                  </Button>
-                </div>
-                <fieldset
-                  id="group-bookmark-import"
-                  className="min-w-0 border-t border-border py-3"
-                  hidden={!showBookmarkImport}
-                  disabled={Boolean(
-                    drafts.sync?.busy ||
-                    drafts['backup-restore']?.busy ||
-                    drafts['backup-export']?.busy,
-                  )}
+            'general',
+            <SettingsSection title={t('settings.sections.preferences')}>
+              <SettingsSelect
+                label={t('settings.fields.language')}
+                value={settings.language}
+                options={[
+                  ['zh-CN', '简体中文'],
+                  ['en', 'English'],
+                ]}
+                onChange={(value) => update({ language: value as SpaceSettings['language'] })}
+              />
+              {toggle('openInNewTab')}
+              <div className="border-t border-[var(--glass-card-border)]">
+                <button
+                  type="button"
+                  className="flex min-h-11 w-full items-center justify-between gap-2 py-2 text-left text-[13px] font-[450] text-foreground transition-opacity hover:opacity-80"
+                  aria-expanded={showSearchEngines}
+                  aria-controls="settings-search-engines"
+                  onClick={() => setShowSearchEngines((open) => !open)}
                 >
-                  {(showBookmarkImport || drafts['bookmark-import']?.dirty) && (
-                    <Suspense fallback={<p role="status">{t('settings.loading')}</p>}>
-                      <BookmarkImport groupId={importGroupId} report={report} />
-                    </Suspense>
-                  )}
-                </fieldset>
-                {groupManagement}
-                <div className="group-sidebar-row border-t border-border">
-                  <SettingsSelect
-                    label={t('settings.sidebar')}
-                    value={settings.sidebarMode}
-                    options={(['always', 'auto', 'hidden'] as const).map(
-                      (mode) => [mode, t('settings.sidebarModes.' + mode)] as const,
-                    )}
-                    onChange={(value) =>
-                      update({ sidebarMode: value as SpaceSettings['sidebarMode'] })
+                  <span>{t('settings.manageSearchEngines')}</span>
+                  <ChevronDown
+                    className={
+                      showSearchEngines
+                        ? 'size-4 shrink-0 rotate-180 text-muted-foreground transition-transform'
+                        : 'size-4 shrink-0 text-muted-foreground transition-transform'
                     }
+                    aria-hidden="true"
                   />
+                </button>
+                <div
+                  id="settings-search-engines"
+                  className="border-t border-[var(--glass-card-border)] pt-2 pb-1"
+                  hidden={!showSearchEngines}
+                >
+                  <SearchEngineSettings settings={savedSettings} save={save} report={report} />
                 </div>
-                {protectedPrivate && (
-                  <div className="border-t border-border">
-                    <div className="group-settings-row">
-                      <span>{t('settings.groupPassword')}</span>
-                      {privateLocked ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="form-action"
-                          aria-label={t('navigation.unlockGroups')}
-                          onClick={() => {
-                            setShowPasswordForms(true);
-                            onUnlockGroups();
-                          }}
-                        >
-                          {t('messages.unlock')}
-                        </Button>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant={showPasswordForms ? 'secondary' : 'outline'}
-                          size="form-action"
-                          className="justify-self-end text-center"
-                          aria-expanded={showPasswordForms}
-                          aria-controls="group-password-forms"
-                          onClick={() => setShowPasswordForms(!showPasswordForms)}
-                        >
-                          {t('settings.manageGroupPassword')}
-                        </Button>
-                      )}
-                    </div>
-                    {!privateLocked && (
-                      <div
-                        id="group-password-forms"
-                        className="divide-y divide-border border-t border-border [&>form]:py-3"
-                        hidden={!showPasswordForms}
-                      >
-                        <PasswordForm mode="change" report={report} />
-                        <PasswordForm mode="remove" report={report} />
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             </SettingsSection>,
           )}
 
           {panel(
-            'sync',
+            'data',
             <Suspense fallback={<p role="status">{t('settings.loading')}</p>}>
               <SyncSettings
                 report={report}
+                importGroupId={importGroupId}
                 localBusy={['bookmark-import', 'backup-export', 'backup-restore'].some(
                   (id) => drafts[id]?.busy,
                 )}

@@ -35,7 +35,7 @@ function TooltipContent({
         data-slot="tooltip-content"
         sideOffset={sideOffset}
         className={cn(
-          'pointer-events-none z-50 max-w-[min(20rem,calc(100vw-16px))] overflow-hidden rounded-xl border border-white/15 bg-slate-900/90 px-3 py-1.5 text-xs wrap-anywhere text-white shadow-xl backdrop-blur-xl select-none',
+          'pointer-events-none z-50 max-w-[min(20rem,calc(100vw-16px))] overflow-hidden rounded-[10px] border border-[var(--glass-drawer-border)] bg-[var(--surface-popover)] px-2.5 py-1.5 text-xs font-medium wrap-anywhere text-[color:var(--surface-text)] shadow-[var(--elevation-popover)] backdrop-blur-2xl backdrop-saturate-150 select-none',
           'animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
           'data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1',
           className,
@@ -70,10 +70,28 @@ function Tooltip({
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const [internalOpen, setInternalOpen] = React.useState(defaultOpen ?? false);
+  const controlled = open !== undefined;
   if (!content) return <>{children}</>;
+  const handleOpenChange = (next: boolean) => {
+    if (
+      next &&
+      triggerRef.current &&
+      document.activeElement === triggerRef.current &&
+      !triggerRef.current.matches(':focus-visible') &&
+      !triggerRef.current.matches(':hover')
+    ) {
+      return;
+    }
+    if (!controlled) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   return (
-    <TooltipRoot open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+    <TooltipRoot open={controlled ? open : internalOpen} onOpenChange={handleOpenChange}>
+      <TooltipTrigger asChild ref={triggerRef}>
+        {children}
+      </TooltipTrigger>
       <TooltipContent side={side} align={align} sideOffset={sideOffset}>
         {content}
       </TooltipContent>

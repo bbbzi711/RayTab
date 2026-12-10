@@ -40,7 +40,7 @@ const emptyDraft = {
   url: '',
   username: '',
   password: '',
-  automatic: true,
+  automatic: false,
   includePrivate: false,
   privatePassword: '',
 };
@@ -90,11 +90,17 @@ const actionSchema = z.object({
   choice: z.enum(['local', 'remote']),
   conflict: z.custom<SyncConflict>().optional(),
 });
-export function SyncSettings({ report, localBusy }: { report: DraftReporter; localBusy: boolean }) {
+export function SyncSettings({
+  report,
+  localBusy,
+  importGroupId,
+}: {
+  report: DraftReporter;
+  localBusy: boolean;
+  importGroupId?: string;
+}) {
   const { t, i18n } = useTranslation();
   const refresh = useRayTabStore((store) => store.refresh);
-  const locked = useRayTabStore((store) => store.state?.privateSecurity.locked);
-  const protectedPrivate = useRayTabStore((store) => store.state?.privateSecurity.protected);
   const available =
     typeof browser !== 'undefined' &&
     Boolean(browser.storage?.local && browser.permissions?.request);
@@ -102,8 +108,6 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
   const [connectionInfo, setConnectionInfo] = useState<{
     target: string;
     automatic: boolean;
-    includePrivate: boolean;
-    hasSyncPassword: boolean;
   } | null>(null);
   const connected = connectionInfo !== null;
   const [editing, setEditing] = useState(false);
@@ -122,10 +126,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       store.state?.spaces.normal.groups.find((group) => group.id === status.recovery?.groupId)
         ?.name,
   );
-  const syncDraftSchema = useMemo(
-    () => createSyncDraftSchema(Boolean(locked), Boolean(protectedPrivate)),
-    [locked, protectedPrivate],
-  );
+  const syncDraftSchema = useMemo(() => createSyncDraftSchema(false, false), []);
   const form = useForm<SyncDraft>({
     resolver: zodResolver(syncDraftSchema),
     defaultValues: emptyDraft,
@@ -137,11 +138,10 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
   const { isDirty, isSubmitting, errors } = form.formState;
   const busy = isSubmitting || actions.formState.isSubmitting;
   const formDisabled = localBusy || busy || loading || !available || loadFailure === 'unavailable';
-  const includePrivate = useWatch({ control: form.control, name: 'includePrivate' });
   const url = useWatch({ control: form.control, name: 'url' });
   const needsPermission = permissionUrl === url.trim();
   useDraftStatus('sync', isDirty, busy, report);
-  const { reset, resetField } = form;
+  const { reset } = form;
   useEffect(() => {
     let mounted = true;
     let loadVersion = 0;
@@ -172,17 +172,12 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       setNeedsWebDavMigration(setup.needsWebDavMigration);
       const { config } = setup;
       const values = draftFromConfig(config);
-      if (useRayTabStore.getState().state?.privateSecurity.locked) values.privatePassword = '';
       reset(values, { keepDirtyValues: true });
-      if (useRayTabStore.getState().state?.privateSecurity.locked)
-        resetField('privatePassword', { defaultValue: '' });
       setConnectionInfo(
         config
           ? {
               target: syncTarget(config.connection),
               automatic: config.automatic,
-              includePrivate: config.includePrivate,
-              hasSyncPassword: Boolean(config.privatePassword),
             }
           : null,
       );
@@ -211,27 +206,16 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       changes,
       area,
     ) => {
-      if (
-        (area === 'local' && (changes['raytab-sync-status'] || changes['raytab-sync-config'])) ||
-        (area === 'session' && changes['raytab-sync-private-password'])
-      )
+      if (area === 'local' && (changes['raytab-sync-status'] || changes['raytab-sync-config']))
         refreshConnection();
     };
-    const unsubscribe = useRayTabStore.subscribe((store, previous) => {
-      if (store.state?.privateSecurity.locked !== previous.state?.privateSecurity.locked) {
-        if (store.state?.privateSecurity.locked)
-          resetField('privatePassword', { defaultValue: '' });
-        refreshConnection();
-      }
-    });
     browser.storage.onChanged.addListener(changed);
     return () => {
       mounted = false;
-      unsubscribe();
       browser.storage.onChanged.removeListener(changed);
       reset(emptyDraft);
     };
-  }, [available, reset, resetField, loadAttempt]);
+  }, [available, reset, loadAttempt]);
   const run = (
     operation: z.infer<typeof actionSchema>['operation'],
     conflict?: SyncConflict,
@@ -242,7 +226,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
     if (formDisabled || (!resolveLocally && (isDirty || !connectionInfo))) return;
     const expected =
       connectionInfo && (operation === 'push' || operation === 'pull')
-        ? { target: connectionInfo.target, includePrivate: connectionInfo.includePrivate }
+        ? { target: connectionInfo.target, includePrivate: false }
         : undefined;
     actions.setValue('operation', operation);
     actions.setValue('conflict', conflict);
@@ -261,11 +245,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
               ? 'settings.disconnectWithCopies'
               : 'settings.syncConfirm.' + values.operation + '.description',
             {
-              scope: t(
-                connectionInfo?.includePrivate
-                  ? 'settings.syncFullScope'
-                  : 'settings.syncPublicScope',
-              ),
+              scope: t('settings.syncPublicScope'),
             },
           ),
           confirmText: t('settings.continue'),
@@ -335,21 +315,12 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
       <FormError error={errors[name]} />
     </div>
   );
-  const encryptedSyncHint =
-    connectionInfo?.includePrivate &&
-    (locked
-      ? connectionInfo.automatic
-        ? 'settings.syncEncryptedLockedAutomatic'
-        : 'settings.syncEncryptedLocked'
-      : !connectionInfo.hasSyncPassword
-        ? 'settings.syncEncryptedNeedsPassword'
-        : undefined);
   const actionError = actions.formState.errors.root;
   const lastError = storedErrorMessage(status.lastError);
   const showLastError = lastError && lastError !== actionError?.message;
   return (
-    <div className="grid min-w-0 gap-5">
-      <SettingsSection>
+    <div className="grid min-w-0 gap-4">
+      <SettingsSection title={t('settings.sections.connection')}>
         <fieldset disabled={localBusy} className="grid min-w-0 gap-2">
           <section className="grid min-w-0 gap-2" aria-label={t('settings.syncOverview.status')}>
             <div className="sync-overview min-h-11">
@@ -424,11 +395,6 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
             {needsWebDavMigration && (
               <p role="status" className="wrap-anywhere text-xs leading-5 text-muted-foreground">
                 {t('settings.webDavMigration')}
-              </p>
-            )}
-            {encryptedSyncHint && !(editing && locked) && (
-              <p role="status" className="wrap-anywhere text-xs text-muted-foreground">
-                {t(encryptedSyncHint)}
               </p>
             )}
             {status.recovery && (
@@ -525,35 +491,23 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                       }))
                     )
                       return;
-                    if (
-                      draft.includePrivate &&
-                      useRayTabStore.getState().state?.privateSecurity.locked
-                    ) {
-                      form.setError('root', { message: 'settings.unlockPrivateForSync' });
-                      return;
-                    }
                     await saveSyncConfig(
                       {
                         connection,
                         automatic: draft.automatic,
-                        includePrivate: draft.includePrivate,
-                        privatePassword: draft.includePrivate ? draft.privatePassword : undefined,
+                        includePrivate: false,
+                        privatePassword: undefined,
                       },
                       { discardLegacyConflicts, discardCopyKeys: copyKeys },
                     );
                     form.reset({
                       ...draft,
-                      privatePassword:
-                        draft.includePrivate &&
-                        !useRayTabStore.getState().state?.privateSecurity.locked
-                          ? draft.privatePassword
-                          : '',
+                      includePrivate: false,
+                      privatePassword: '',
                     });
                     setConnectionInfo({
                       target: syncTarget(connection),
                       automatic: draft.automatic,
-                      includePrivate: draft.includePrivate,
-                      hasSyncPassword: draft.includePrivate && Boolean(draft.privatePassword),
                     });
                     setNeedsWebDavMigration(false);
                     setEditing(false);
@@ -582,38 +536,6 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                       />
                     )}
                   />
-                  <Controller
-                    control={form.control}
-                    name="includePrivate"
-                    render={({ field }) => (
-                      <Toggle
-                        label={t('settings.includePrivate')}
-                        checked={field.value}
-                        onChange={field.onChange}
-                        disabled={formDisabled || (locked && !field.value)}
-                      />
-                    )}
-                  />
-                  {locked && !errors.privatePassword && (
-                    <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-                      {t('settings.unlockPrivateForSync')}
-                    </p>
-                  )}
-                  {includePrivate && (
-                    <div className="min-w-0 pb-2">
-                      <label>
-                        {t('settings.privateSyncPassword')}
-                        <Input
-                          type="password"
-                          autoComplete="new-password"
-                          {...form.register('privatePassword')}
-                          aria-invalid={Boolean(errors.privatePassword)}
-                          disabled={locked}
-                        />
-                      </label>
-                      <FormError error={errors.privatePassword} />
-                    </div>
-                  )}
                 </div>
                 <FormError error={errors.root} />
                 <div className="sync-overview">
@@ -641,11 +563,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
                         {t('settings.cancel')}
                       </Button>
                     )}
-                    <Button
-                      type="submit"
-                      size="form-action"
-                      disabled={formDisabled || (locked && includePrivate)}
-                    >
+                    <Button type="submit" size="form-action" disabled={formDisabled}>
                       {t(
                         isSubmitting
                           ? 'settings.saving'
@@ -688,7 +606,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
           conflicts={status.conflicts}
           disabled={formDisabled || (isDirty && !needsWebDavMigration)}
           needsMigration={needsWebDavMigration}
-          privateRestoreUnavailable={locked || !connectionInfo?.hasSyncPassword}
+          privateRestoreUnavailable={false}
           onResolve={(conflict, choice) => run('resolve', conflict, choice)}
           onSync={() => run('auto')}
         />
@@ -697,6 +615,7 @@ export function SyncSettings({ report, localBusy }: { report: DraftReporter; loc
         <DataSettings
           report={report}
           disabled={busy || localBusy}
+          importGroupId={importGroupId}
           cloudRestore={{
             available: connected && !loading && !isDirty && !loadFailure,
             run: () => run('pull'),

@@ -1,5 +1,6 @@
 node_modules
 dist
 artifacts
+/playwright-report/
 pnpm-lock.yaml
 third-party

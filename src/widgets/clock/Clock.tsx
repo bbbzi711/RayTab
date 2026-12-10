@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { Language } from '@/locales';
+import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 export const Clock = memo(function Clock({
@@ -12,6 +13,8 @@ export const Clock = memo(function Clock({
   showLunar = true,
   showGreeting = true,
   compact = false,
+  onToggleFocus,
+  focusLabel,
 }: {
   language: Language;
   hour12: boolean;
@@ -20,6 +23,8 @@ export const Clock = memo(function Clock({
   showLunar?: boolean;
   showGreeting?: boolean;
   compact?: boolean;
+  onToggleFocus?: () => void;
+  focusLabel?: string;
 }) {
   const { t } = useTranslation();
   const locale = language === 'en' ? 'en-US' : 'zh-CN';
@@ -53,32 +58,47 @@ export const Clock = memo(function Clock({
   const weekdayStr = now.toLocaleDateString(locale, { weekday: 'long' });
   const dateSegments = language === 'en' ? [weekdayStr, dateStr] : [dateStr, weekdayStr];
 
+  const time = (
+    <time
+      className={cn(
+        'block tabular-nums text-[var(--home-clock-color,#fff)] leading-none',
+        compact
+          ? 'mb-2 text-[50px]/[1.05] font-light tracking-[-0.04em] sm:text-[66px]/[1.05]'
+          : 'mb-2.5 text-[68px] leading-none font-light tracking-[-0.04em] sm:text-[84px]',
+      )}
+      dateTime={now.toISOString()}
+    >
+      {timeString}
+    </time>
+  );
   return (
     <section
       className={cn(
-        'flex flex-col items-center justify-center select-none text-center transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
+        'flex flex-col items-center justify-center select-none text-center',
         compact ? 'mb-0' : 'mb-6',
       )}
       aria-label={t('clock.label')}
     >
-      {showClock && (
-        <time
-          className={cn(
-            'tabular-nums drop-shadow-[0_2px_16px_rgba(0,0,0,0.35)] text-[var(--home-clock-color,#fff)] leading-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
-            compact
-              ? 'text-[47px]/[1.1] sm:text-[60px]/[1.1] mb-2.5 font-light tracking-tight'
-              : 'text-[68px] sm:text-[76px] leading-[76px] mb-2 font-light tracking-tight',
-          )}
-          dateTime={now.toISOString()}
-        >
-          {timeString}
-        </time>
-      )}
+      {showClock &&
+        (onToggleFocus ? (
+          <Tooltip content={focusLabel}>
+            <button
+              type="button"
+              aria-label={focusLabel}
+              onClick={onToggleFocus}
+              className="cursor-pointer rounded-md border-0 bg-transparent p-0 transition-opacity hover:opacity-80"
+            >
+              {time}
+            </button>
+          </Tooltip>
+        ) : (
+          time
+        ))}
       {(showDate || showLunar) && (
         <p
           className={cn(
-            'flex items-center justify-center gap-2.5 font-medium text-[var(--home-date-color,#fff)] opacity-95 drop-shadow-[0_1px_6px_rgba(0,0,0,0.3)] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
-            compact ? 'text-[13px] sm:text-sm' : 'text-[13px] sm:text-[14px]',
+            'flex items-center justify-center gap-2 font-medium tracking-[0.01em] text-[var(--home-date-color,#fff)] opacity-90',
+            compact ? 'text-[13px] sm:text-sm' : 'text-[13px] sm:text-[15px]',
           )}
         >
           {showDate && (
@@ -88,11 +108,16 @@ export const Clock = memo(function Clock({
               ))}
             </span>
           )}
+          {showDate && showLunar && (
+            <span aria-hidden="true" className="opacity-75">
+              ·
+            </span>
+          )}
           {showLunar && <span>{formatLunar(now, language)}</span>}
         </p>
       )}
       {showGreeting && (
-        <p className="mt-2 text-xs font-normal opacity-90 text-[var(--home-greeting-color,#fff)] drop-shadow-sm">
+        <p className="mt-1.5 text-[13px] font-normal tracking-wide text-[var(--home-greeting-color,#fff)] opacity-90">
           {greeting(now, t)}
         </p>
       )}

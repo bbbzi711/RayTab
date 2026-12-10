@@ -3,6 +3,7 @@ import type { Command } from '@/storage/operations';
 
 export type NavigationDrag = { type: 'site' | 'folder'; id: string };
 export type NavigationDrop =
+  | { type: 'site-center'; siteId: string }
   | { type: 'item'; id: string }
   | { type: 'folder-center'; folderId: string }
   | { type: 'container'; groupId: string; folderId: string | null };
@@ -15,11 +16,33 @@ export function navigationDropCommand(
   spaceId: SpaceId,
   drag: NavigationDrag,
   drop: NavigationDrop,
+  newFolder?: { folderId: string; name: string },
 ): Command | undefined {
   const moving = (drag.type === 'site' ? space.sites : space.folders).find(
     (item) => item.id === drag.id,
   );
   if (!moving) return;
+
+  if (drop.type === 'site-center') {
+    const target = space.sites.find((site) => site.id === drop.siteId);
+    if (
+      !newFolder ||
+      drag.type !== 'site' ||
+      !('folderId' in moving) ||
+      moving.folderId !== null ||
+      target?.folderId !== null ||
+      target.groupId !== moving.groupId ||
+      target.id === moving.id
+    )
+      return;
+    return {
+      type: 'create-folder-from-sites',
+      spaceId,
+      ...newFolder,
+      draggedSiteId: moving.id,
+      targetSiteId: target.id,
+    };
+  }
 
   let groupId: string;
   let folderId: string | null;
@@ -62,4 +85,17 @@ export function navigationDropCommand(
     return { type: 'move-folder', spaceId, id: moving.id, groupId, beforeId };
   }
   return { type: 'move-site', spaceId, id: moving.id, groupId, folderId, beforeId };
+}
+
+/** A downward drop goes after the hovered group, matching the sortable preview. */
+export function reorderDroppedGroup<T extends { id: string }>(
+  groups: T[],
+  draggedId: string,
+  overId: string,
+  reorder: (group: T, beforeId?: string) => void,
+) {
+  const from = groups.findIndex((group) => group.id === draggedId);
+  const to = groups.findIndex((group) => group.id === overId);
+  if (from < 0 || to < 0 || from === to) return;
+  reorder(groups[from], groups[from < to ? to + 1 : to]?.id);
 }

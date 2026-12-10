@@ -4,26 +4,38 @@
   "close": "关闭",
   "categories": "设置分类",
   "tabs": {
-    "general": "通用",
-    "icons": "图标布局",
-    "wallpaper": "主题壁纸",
-    "home": "首页组件",
-    "groups": "分组管理",
-    "sync": "同步备份"
+    "appearance": "外观",
+    "layout": "布局",
+    "general": "常规",
+    "data": "数据"
+  },
+  "tabDescriptions": {
+    "appearance": "主题、壁纸与遮罩",
+    "layout": "图标网格与首页组件",
+    "general": "语言、打开方式与搜索",
+    "data": "WebDAV 同步、导入与备份"
   },
   "sidebarModes": {
     "always": "始终显示",
     "auto": "自动隐藏",
     "hidden": "隐藏"
   },
+  "sidebarPosition": "分组栏位置",
+  "sidebarPositions": {
+    "left": "左侧",
+    "center": "居中",
+    "right": "右侧"
+  },
   "sections": {
     "groups": "分组列表",
     "layout": "网格布局",
     "wallpaper": "壁纸与背景",
-    "clock": "时钟、日期与问候",
+    "clock": "首页元素",
     "connection": "同步连接",
-    "iconAppearance": "图标样式",
-    "search": "搜索栏"
+    "iconAppearance": "图标与网格",
+    "search": "搜索",
+    "preferences": "偏好设置",
+    "dataManagement": "导入与备份"
   },
   "saving": "保存中…",
   "saved": "已保存",
@@ -36,6 +48,11 @@
   "discard": "放弃更改",
   "keepEditing": "继续编辑",
   "iconSize": "图标大小",
+  "iconRadiusPresets": {
+    "square": "方形",
+    "rounded": "圆角",
+    "circle": "圆形"
+  },
   "engineNameLength": "名称最多 80 个字符。",
   "bookmarkPreview": "待导入网站预览",
   "remainingBookmarks_other": "另有 {{count}} 个网站",
@@ -81,7 +98,7 @@
     "dark": "深色"
   },
   "backgrounds": {
-    "gradient": "渐变",
+    "gradient": "渐变纯色",
     "bing": "每日图片",
     "unsplash": "精选摄影",
     "custom": "自定义",

@@ -40,7 +40,7 @@ RayTab 是一款开源浏览器新标签页扩展。用图标、分组和文件�
 2. 打开 `about:debugging#/runtime/this-firefox`。
 3. 点击「临时载入附加组件」，选择目录中的 `manifest.json`。
 
-Firefox 构建声明最低版本为 140。当前 ZIP 未签名，用于开发和临时加载，重启浏览器后需要重新载入；长期安装需经过 Mozilla 签名。实际浏览器验收范围见[验收记录](docs/modernization-validation.md)。
+Firefox 构建声明最低版本为 140。当前 ZIP 未签名，用于开发和临时加载，重启浏览器后需要重新载入；长期安装需经过 Mozilla 签名。
 
 ## 隐私
 
@@ -101,7 +101,7 @@ WXT + React + TypeScript，Tailwind CSS 与 Radix UI/shadcn 构建界面，Lucid
 Zustand 管理共享状态，React Hook Form + Zod 处理保存型表单，i18next 支持国际化，Sonner 提供通知。
 数据使用 IndexedDB + idb 保存，Web Crypto 保护私密数据，Web Locks 处理本机同步互斥；拖拽与图标裁切分别使用 dnd-kit 和 React Easy Crop。
 
-开发约定见 [AGENTS.md](AGENTS.md)，产品方向见[产品定位](docs/product-direction.md)。
+开发约定见 [AGENTS.md](AGENTS.md)。
 
 ## 发布版本
 

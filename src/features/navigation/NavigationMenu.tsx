@@ -1,40 +1,32 @@
 import { Fragment } from 'react';
-import { Eye, EyeOff, LockKeyhole, LockKeyholeOpen, type LucideIcon } from 'lucide-react';
-import type { TFunction } from 'i18next';
-import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
-import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
-import type { GroupTab } from '@/storage/group-privacy';
+import { Check, type LucideIcon } from 'lucide-react';
+import {
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from '@/components/ui/context-menu';
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from '@/components/ui/dropdown-menu';
 
 export type NavigationAction = {
   id: string;
   label: string;
   icon: LucideIcon;
-  run: () => void | Promise<unknown>;
+  run?: () => void | Promise<unknown>;
+  children?: NavigationAction[];
   disabled?: boolean;
+  checked?: boolean;
   destructive?: boolean;
   separator?: boolean;
+  indent?: boolean;
 };
-
-export function groupPrivacyActions(
-  group: GroupTab,
-  t: TFunction,
-  onChange: (group: GroupTab, hidden?: boolean) => void,
-): NavigationAction[] {
-  return [
-    {
-      id: 'hidden',
-      label: t(group.hidden ? 'navigation.showGroup' : 'navigation.hideGroup'),
-      icon: group.hidden ? Eye : EyeOff,
-      run: () => onChange(group, !group.hidden),
-    },
-    {
-      id: 'encryption',
-      label: t(group.encrypted ? 'navigation.decryptGroup' : 'navigation.encryptGroup'),
-      icon: group.encrypted ? LockKeyholeOpen : LockKeyhole,
-      run: () => onChange(group),
-    },
-  ];
-}
 
 export function NavigationMenuItems({
   actions,
@@ -45,19 +37,36 @@ export function NavigationMenuItems({
 }) {
   const Item = dropdown ? DropdownMenuItem : ContextMenuItem;
   const Separator = dropdown ? DropdownMenuSeparator : ContextMenuSeparator;
+  const Sub = dropdown ? DropdownMenuSub : ContextMenuSub;
+  const SubTrigger = dropdown ? DropdownMenuSubTrigger : ContextMenuSubTrigger;
+  const SubContent = dropdown ? DropdownMenuSubContent : ContextMenuSubContent;
   return actions.map((action) => (
     <Fragment key={action.id}>
       {action.separator && <Separator />}
-      <Item
-        disabled={action.disabled}
-        variant={action.destructive ? 'destructive' : 'default'}
-        onSelect={() => {
-          void action.run();
-        }}
-      >
-        <action.icon aria-hidden="true" />
-        {action.label}
-      </Item>
+      {action.children ? (
+        <Sub>
+          <SubTrigger disabled={action.disabled}>
+            <action.icon aria-hidden="true" />
+            <span className="truncate">{action.label}</span>
+          </SubTrigger>
+          <SubContent className="max-h-[300px] max-w-[240px] overflow-y-auto">
+            <NavigationMenuItems actions={action.children} dropdown={dropdown} />
+          </SubContent>
+        </Sub>
+      ) : (
+        <Item
+          disabled={action.disabled}
+          variant={action.destructive ? 'destructive' : 'default'}
+          className={action.indent ? 'pl-6' : undefined}
+          onSelect={() => {
+            void action.run?.();
+          }}
+        >
+          <action.icon aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">{action.label}</span>
+          {action.checked && <Check className="ml-auto size-3.5 opacity-70" aria-hidden="true" />}
+        </Item>
+      )}
     </Fragment>
   ));
 }

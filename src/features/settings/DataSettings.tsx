@@ -113,96 +113,126 @@ export function DataSettings({
   report,
   disabled,
   cloudRestore,
+  importGroupId,
 }: {
   report: DraftReporter;
   disabled: boolean;
   cloudRestore: { available: boolean; run: () => void; hint?: string };
+  importGroupId?: string;
 }) {
   const { t } = useTranslation();
-  const protectedPrivate = useRayTabStore((store) => store.state?.privateSecurity.protected);
   const exportFormId = useId();
-  const [task, setTask] = useState<'export' | 'restore'>();
+  const [task, setTask] = useState<'import' | 'export' | 'restore'>();
+  const [openedImport, setOpenedImport] = useState(false);
   const [showLocalRestore, setShowLocalRestore] = useState(false);
   return (
-    <SettingsSection>
-      <div className="min-w-0">
-        <div className="sync-overview min-h-11">
-          <h3 className="min-w-0 text-sm font-semibold">{t('settings.backupActionsTitle')}</h3>
-          <div className="settings-form-actions">
-            <Button
-              type={protectedPrivate ? 'button' : 'submit'}
-              form={protectedPrivate ? undefined : exportFormId}
-              size="form-action"
-              variant={protectedPrivate && task === 'export' ? 'secondary' : 'outline'}
-              aria-expanded={protectedPrivate ? task === 'export' : undefined}
-              aria-controls={protectedPrivate ? 'backup-task-export' : undefined}
-              disabled={disabled}
-              onClick={() => setTask(protectedPrivate && task === 'export' ? undefined : 'export')}
-            >
-              {t('settings.exportAction')}
-            </Button>
-            <Button
-              type="button"
-              size="form-action"
-              variant={task === 'restore' ? 'secondary' : 'outline'}
-              aria-expanded={task === 'restore'}
-              aria-controls="backup-task-restore"
-              disabled={disabled}
-              onClick={() => setTask(task === 'restore' ? undefined : 'restore')}
-            >
-              {t('settings.restoreAction')}
-            </Button>
+    <SettingsSection title={t('settings.sections.dataManagement')}>
+      <div className="min-w-0 divide-y divide-border">
+        <div className="py-1">
+          <div className="sync-overview min-h-10">
+            <span className="min-w-0 text-[13px] font-medium">{t('settings.importBookmarks')}</span>
+            <div className="settings-form-actions">
+              <Button
+                type="button"
+                size="form-action"
+                variant={task === 'import' ? 'secondary' : 'outline'}
+                aria-expanded={task === 'import'}
+                aria-controls="backup-task-import"
+                disabled={disabled}
+                onClick={() => {
+                  setOpenedImport(true);
+                  setTask(task === 'import' ? undefined : 'import');
+                }}
+              >
+                {t('settings.importBookmarks')}
+              </Button>
+            </div>
+          </div>
+          <div
+            id="backup-task-import"
+            className="mt-3 border-t border-border pt-3.5"
+            hidden={task !== 'import'}
+          >
+            {openedImport && <BookmarkImport groupId={importGroupId} report={report} />}
           </div>
         </div>
-        <div id="backup-task-export" hidden={task !== 'export'}>
-          <BackupExport formId={exportFormId} report={report} />
-        </div>
-        <div
-          id="backup-task-restore"
-          className="mt-3 border-t border-border pt-4"
-          hidden={task !== 'restore'}
-        >
-          <fieldset className="min-w-0" disabled={disabled} aria-labelledby="backup-source-label">
-            <div className="sync-overview">
-              <span id="backup-source-label" className="text-sm">
-                {t('settings.restoreSource')}
-              </span>
-              <div className="settings-form-actions">
-                <Button
-                  type="button"
-                  size="form-action"
-                  variant={showLocalRestore ? 'secondary' : 'outline'}
-                  aria-expanded={showLocalRestore}
-                  aria-controls="backup-local-restore"
-                  onClick={() => setShowLocalRestore(!showLocalRestore)}
-                >
-                  {t('settings.localFile')}
-                </Button>
-                <Button
-                  type="button"
-                  size="form-action"
-                  variant="outline"
-                  disabled={!cloudRestore.available}
-                  aria-describedby={
-                    !showLocalRestore && cloudRestore.hint ? 'backup-cloud-hint' : undefined
-                  }
-                  onClick={() => {
-                    setShowLocalRestore(false);
-                    cloudRestore.run();
-                  }}
-                >
-                  {t('settings.cloudBackup')}
-                </Button>
-              </div>
+        <div className="py-1">
+          <div className="sync-overview min-h-10">
+            <h3 className="min-w-0 text-[13px] font-medium">{t('settings.backupActionsTitle')}</h3>
+            <div className="settings-form-actions">
+              <Button
+                type="submit"
+                form={exportFormId}
+                size="form-action"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => setTask('export')}
+              >
+                {t('settings.exportAction')}
+              </Button>
+              <Button
+                type="button"
+                size="form-action"
+                variant={task === 'restore' ? 'secondary' : 'outline'}
+                aria-expanded={task === 'restore'}
+                aria-controls="backup-task-restore"
+                disabled={disabled}
+                onClick={() => setTask(task === 'restore' ? undefined : 'restore')}
+              >
+                {t('settings.restoreAction')}
+              </Button>
             </div>
-            {!showLocalRestore && cloudRestore.hint && (
-              <p id="backup-cloud-hint" className="mt-2 text-xs leading-5 text-muted-foreground">
-                {cloudRestore.hint}
-              </p>
-            )}
-          </fieldset>
-          <div id="backup-local-restore" hidden={!showLocalRestore} className="pt-4">
-            <BackupRestore report={report} />
+          </div>
+          <div id="backup-task-export" hidden={task !== 'export'}>
+            <BackupExport formId={exportFormId} report={report} />
+          </div>
+          <div
+            id="backup-task-restore"
+            className="mt-3 border-t border-border pt-4"
+            hidden={task !== 'restore'}
+          >
+            <fieldset className="min-w-0" disabled={disabled} aria-labelledby="backup-source-label">
+              <div className="sync-overview">
+                <span id="backup-source-label" className="text-sm">
+                  {t('settings.restoreSource')}
+                </span>
+                <div className="settings-form-actions">
+                  <Button
+                    type="button"
+                    size="form-action"
+                    variant={showLocalRestore ? 'secondary' : 'outline'}
+                    aria-expanded={showLocalRestore}
+                    aria-controls="backup-local-restore"
+                    onClick={() => setShowLocalRestore(!showLocalRestore)}
+                  >
+                    {t('settings.localFile')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="form-action"
+                    variant="outline"
+                    disabled={!cloudRestore.available}
+                    aria-describedby={
+                      !showLocalRestore && cloudRestore.hint ? 'backup-cloud-hint' : undefined
+                    }
+                    onClick={() => {
+                      setShowLocalRestore(false);
+                      cloudRestore.run();
+                    }}
+                  >
+                    {t('settings.cloudBackup')}
+                  </Button>
+                </div>
+              </div>
+              {!showLocalRestore && cloudRestore.hint && (
+                <p id="backup-cloud-hint" className="mt-2 text-xs leading-5 text-muted-foreground">
+                  {cloudRestore.hint}
+                </p>
+              )}
+            </fieldset>
+            <div id="backup-local-restore" hidden={!showLocalRestore} className="pt-4">
+              <BackupRestore report={report} />
+            </div>
           </div>
         </div>
       </div>
@@ -415,117 +445,32 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
 }
 
 function BackupExport({ formId, report }: { formId: string; report: DraftReporter }) {
-  const { t } = useTranslation();
-  const protectedPrivate = useRayTabStore((store) => store.state?.privateSecurity.protected);
-  const locked = useRayTabStore((store) => store.state?.privateSecurity.locked);
-  const schema = useMemo(
-    () =>
-      backupExportSchema.superRefine((value, ctx) => {
-        if (protectedPrivate && value.range !== 'normal' && value.password.length < 6)
-          ctx.addIssue({ code: 'custom', path: ['password'], message: 'settings.passwordLength' });
-      }),
-    [protectedPrivate],
-  );
-  const defaults = { range: locked ? ('normal' as const) : ('all' as const), password: '' };
-  const form = useForm<z.infer<typeof schema>>({
-    resolver: zodResolver(schema),
-    defaultValues: defaults,
+  const form = useForm<z.infer<typeof backupExportSchema>>({
+    resolver: zodResolver(backupExportSchema),
+    defaultValues: { range: 'normal', password: '' },
   });
   const { isDirty, isSubmitting, errors } = form.formState;
-  const range = useWatch({ control: form.control, name: 'range' });
   useDraftStatus('backup-export', isDirty, isSubmitting, report);
-  const operationBoundary = usePrivateLockReset(() =>
-    form.reset({ range: 'normal', password: '' }),
-  );
   return (
     <form
       id={formId}
       className="settings-form grid min-w-0 gap-3.5 text-sm not-empty:mt-3 not-empty:border-t not-empty:border-border not-empty:pt-4"
       noValidate
-      onSubmit={form.handleSubmit(async (values) => {
-        const isCurrent = operationBoundary();
+      onSubmit={form.handleSubmit(async () => {
         try {
-          const snapshot = await repository.snapshot(values.range);
-          if (!isCurrent()) return;
-          const backup = await createBackup(
-            snapshot.state,
-            snapshot.resources,
-            values.range,
-            snapshot.state.privateSecurity.protected && values.range !== 'normal'
-              ? values.password
-              : undefined,
-          );
-          if (!isCurrent()) return;
+          const snapshot = await repository.snapshot('normal');
+          const backup = await createBackup(snapshot.state, snapshot.resources, 'normal');
           download(
-            'raytab-' +
-              { all: 'groups', normal: 'unencrypted-groups', private: 'encrypted-groups' }[
-                values.range
-              ] +
-              '-' +
-              new Date().toISOString().slice(0, 10) +
-              '.json',
+            'raytab-backup-' + new Date().toISOString().slice(0, 10) + '.json',
             JSON.stringify(encodeBackup(backup), null, 2),
           );
-          form.reset({ range: values.range, password: '' });
+          form.reset({ range: 'normal', password: '' });
         } catch (reason) {
-          if (isCurrent()) form.setError('root', { message: errorMessage(reason) });
+          form.setError('root', { message: errorMessage(reason) });
         }
       })}
     >
-      {protectedPrivate && (
-        <Controller
-          control={form.control}
-          name="range"
-          render={({ field }) => (
-            <SettingsSelect
-              label={t('settings.exportRange')}
-              value={field.value}
-              options={[
-                ['all', t('settings.allSpaces')],
-                ['normal', t('settings.normalSpace')],
-                ['private', t('settings.privateSpace')],
-              ]}
-              onChange={field.onChange}
-              disabled={isSubmitting}
-            />
-          )}
-        />
-      )}
-      {protectedPrivate && range !== 'normal' && (
-        <label>
-          <span>{t('settings.backupPassword')}</span>
-          <Input
-            type="password"
-            autoComplete="new-password"
-            {...form.register('password')}
-            aria-invalid={Boolean(errors.password)}
-            disabled={isSubmitting}
-          />
-        </label>
-      )}
-      {protectedPrivate && range !== 'normal' && (
-        <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-          {t('settings.backupPasswordHelp')}
-        </p>
-      )}
-      {locked && range !== 'normal' && (
-        <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-          {t('settings.unlockForBackup')}
-        </p>
-      )}
-      <FormError error={errors.password} />
       <FormError error={errors.root} />
-      {protectedPrivate && (
-        <div className="settings-form-actions">
-          <Button
-            type="submit"
-            size="form-action"
-            disabled={isSubmitting || (locked && range !== 'normal')}
-          >
-            {t(isSubmitting ? 'settings.exporting' : 'settings.exportSelected')}
-          </Button>
-        </div>
-      )}
     </form>
   );
 }

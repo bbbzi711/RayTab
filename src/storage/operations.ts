@@ -4,6 +4,7 @@ import {
   defaultSiteIcon,
   defaultSiteIconBackground,
   siteSchema,
+  type GroupIconName,
   type RayState,
   type Site,
   type SpaceData,
@@ -22,6 +23,7 @@ import {
 export type SiteInput = Pick<Site, 'title' | 'url' | 'icon' | 'iconBackground'>;
 type TransferDestination = { destinationSpaceId?: SpaceId };
 type Destination = { groupId: string; folderId: string | null };
+type UndoDeletion = Pick<Site, 'order' | 'createdAt'> & { deletionId: string };
 export type Command =
   | { type: 'switch-space'; spaceId: SpaceId; groupId?: string }
   | { type: 'set-home-mode'; mode: RayState['local']['homeMode'] }
@@ -31,7 +33,14 @@ export type Command =
   | { type: 'set-group-encrypted'; spaceId: SpaceId; groupId: string; encrypted: boolean }
   | { type: 'move-group'; spaceId: SpaceId; id: string; beforeId?: string }
   | { type: 'select-folder'; spaceId: SpaceId; groupId: string; folderId: string | null }
-  | { type: 'save-group'; spaceId: SpaceId; id: string; name: string; expected?: number }
+  | {
+      type: 'save-group';
+      spaceId: SpaceId;
+      id: string;
+      name: string;
+      icon?: GroupIconName;
+      expected?: number;
+    }
   | ({
       type: 'delete-group';
       spaceId: SpaceId;
@@ -41,21 +50,38 @@ export type Command =
   | { type: 'remove-group'; spaceId: SpaceId; id: string; siteIds: string[]; folderIds: string[] }
   | {
       type: 'save-folder';
+      restore?: UndoDeletion & { siteIds: string[] };
       spaceId: SpaceId;
       id: string;
       groupId: string;
       name: string;
       expected?: number;
     }
-  | { type: 'delete-folder'; spaceId: SpaceId; id: string }
+  | {
+      type: 'create-folder-from-sites';
+      spaceId: SpaceId;
+      folderId: string;
+      name: string;
+      targetSiteId: string;
+      draggedSiteId: string;
+    }
+  | {
+      type: 'delete-folder';
+      spaceId: SpaceId;
+      id: string;
+      expected?: number;
+      deletionId?: string;
+      siteIds?: string[];
+    }
   | ({
       type: 'save-site';
+      restore?: UndoDeletion;
       spaceId: SpaceId;
       id: string;
       site: SiteInput;
       expected?: number;
     } & Destination)
-  | { type: 'delete-site'; spaceId: SpaceId; id: string }
+  | { type: 'delete-site'; spaceId: SpaceId; id: string; expected?: number; deletionId?: string }
   | { type: 'delete-sites'; spaceId: SpaceId; ids: string[] }
   | ({ type: 'move-sites'; spaceId: SpaceId; ids: string[] } & Destination & TransferDestination)
   | ({ type: 'move-site'; spaceId: SpaceId; id: string; beforeId?: string } & Destination &
@@ -210,9 +236,9 @@ export function applyCommand(state: RayState, command: Command) {
     if (command.spaceId !== destinationId) transferGroup(state, command, destinationId);
     return;
   }
-  const tombstone = (entity: 'group' | 'folder' | 'site', id: string) => {
+  const tombstone = (entity: 'group' | 'folder' | 'site', id: string, deletionId?: string) => {
     const { updatedAt, changeId } = changed();
-    space.tombstones.push({ id, entity, deletedAt: updatedAt, changeId });
+    space.tombstones.push({ id, entity, deletedAt: updatedAt, changeId: deletionId ?? changeId });
   };
   if (command.type === 'select-group') {
     destination(space, { groupId: command.groupId, folderId: null });
@@ -242,6 +268,22 @@ export function applyCommand(state: RayState, command: Command) {
     reorder([...ordinaryGroups, ...protectedGroups], command.id, command.beforeId);
     return;
   }
+  let deletedAt: number | undefined;
+  // Consume only the deletion that produced this undo action.
+  if ((command.type === 'save-site' || command.type === 'save-folder') && command.restore) {
+    const entity = command.type === 'save-site' ? 'site' : 'folder';
+    const deleted = space.tombstones.find(
+      (entry) =>
+        entry.entity === entity &&
+        entry.id === command.id &&
+        entry.changeId === command.restore!.deletionId,
+    );
+    const records = entity === 'site' ? space.sites : space.folders;
+    if (!deleted || records.some((item) => item.id === command.id))
+      throw new AppError('messages.thisItemChangedInAnotherPageCloseTheEditorAndTryAgain');
+    deletedAt = deleted.deletedAt;
+    space.tombstones = space.tombstones.filter((entry) => entry !== deleted);
+  }
   if (command.type === 'save-group' || command.type === 'save-folder') {
     const list = command.type === 'save-group' ? space.groups : space.folders;
     const item = list.find((entry) => entry.id === command.id);
@@ -253,11 +295,13 @@ export function applyCommand(state: RayState, command: Command) {
       if (item && 'groupId' in item && item.groupId !== command.groupId)
         throw new AppError('messages.thisFolderMovedToAnotherGroupReopenItToContinue');
     }
-    if (item) Object.assign(item, { name, ...changed(item.updatedAt) });
+    const icon = command.type === 'save-group' && command.icon ? { icon: command.icon } : {};
+    if (item) Object.assign(item, { name, ...icon, ...changed(item.updatedAt) });
     else {
       const record = {
         id: command.id,
         name,
+        ...icon,
         order:
           Math.max(
             -1,
@@ -267,10 +311,35 @@ export function applyCommand(state: RayState, command: Command) {
             ).map((item) => item.order),
           ) + 1,
         createdAt: Date.now(),
-        ...changed(),
+        ...changed(deletedAt),
       };
       if (command.type === 'save-group') space.groups.push(record);
-      else space.folders.push({ ...record, groupId: command.groupId });
+      else {
+        const folder = { ...record, groupId: command.groupId };
+        space.folders.push(folder);
+        if (command.restore) {
+          const { siteIds, createdAt, order } = command.restore;
+          folder.createdAt = createdAt;
+          const members = new Set(siteIds);
+          const root = { groupId: folder.groupId, folderId: null };
+          const remaining = containerItems(space, root)
+            .filter((item) => item.id !== folder.id)
+            .sort(byOrder);
+          const before =
+            remaining.find((item) => members.has(item.id)) ??
+            remaining.find((item) => item.order >= order);
+          reorder([...remaining, folder], folder.id, before?.id);
+          applyCommand(state, {
+            type: 'move-sites',
+            spaceId: command.spaceId,
+            ...root,
+            folderId: folder.id,
+            ids: space.sites
+              .filter((site) => members.has(site.id) && at(site, root))
+              .map((site) => site.id),
+          });
+        }
+      }
     }
     return;
   }
@@ -347,10 +416,48 @@ export function applyCommand(state: RayState, command: Command) {
     delete state.local.selectedFolder[command.spaceId][command.id];
     return;
   }
+  if (command.type === 'create-folder-from-sites') {
+    const { folderId, targetSiteId, draggedSiteId } = command;
+    const target = space.sites.find((site) => site.id === targetSiteId);
+    const dragged = space.sites.find((site) => site.id === draggedSiteId);
+    if (!target || !dragged) throw new AppError('messages.theSiteDoesNotExist');
+    if (
+      target === dragged ||
+      target.groupId !== dragged.groupId ||
+      target.folderId !== null ||
+      dragged.folderId !== null ||
+      [...space.folders, ...space.sites].some((item) => item.id === folderId)
+    )
+      throw new AppError('navigation.mergeSitesChanged');
+    const name = command.name.trim();
+    if (!name) throw new AppError('messages.enterAName');
+    destination(space, target);
+    space.folders.push({
+      id: folderId,
+      name,
+      groupId: target.groupId,
+      order: target.order,
+      createdAt: Date.now(),
+      ...changed(),
+    });
+    [target, dragged].forEach((site, order) =>
+      Object.assign(site, { folderId, order, ...changed(site.updatedAt) }),
+    );
+    state.local.selectedFolder[command.spaceId][target.groupId] = folderId;
+    return;
+  }
   if (command.type === 'delete-folder') {
     const folder = space.folders.find((item) => item.id === command.id);
     if (!folder) throw new AppError('messages.theFolderDoesNotExist');
-    for (const site of space.sites.filter((item) => item.folderId === folder.id).sort(byOrder))
+    ensureExpected(folder, command.expected);
+    const children = space.sites.filter((item) => item.folderId === folder.id).sort(byOrder);
+    if (
+      command.siteIds &&
+      (children.length !== command.siteIds.length ||
+        children.some((site, index) => site.id !== command.siteIds![index]))
+    )
+      throw new AppError('messages.thisItemChangedInAnotherPageCloseTheEditorAndTryAgain');
+    for (const site of children)
       applyCommand(state, {
         type: 'move-site',
         spaceId: command.spaceId,
@@ -362,7 +469,7 @@ export function applyCommand(state: RayState, command: Command) {
     space.folders = space.folders.filter((item) => item.id !== folder.id);
     if (state.local.selectedFolder[command.spaceId][folder.groupId] === folder.id)
       state.local.selectedFolder[command.spaceId][folder.groupId] = null;
-    tombstone('folder', folder.id);
+    tombstone('folder', folder.id, command.deletionId);
     return;
   }
   if (command.type === 'save-site') {
@@ -388,18 +495,27 @@ export function applyCommand(state: RayState, command: Command) {
       space.sites.push({
         id: command.id,
         ...value,
-        order: Math.max(-1, ...containerItems(space, command).map((entry) => entry.order)) + 1,
-        createdAt: Date.now(),
-        ...changed(),
+        order:
+          command.restore?.order ??
+          Math.max(-1, ...containerItems(space, command).map((entry) => entry.order)) + 1,
+        createdAt: command.restore?.createdAt ?? Date.now(),
+        ...changed(deletedAt),
       });
     return;
   }
   if (command.type === 'delete-site' || command.type === 'delete-sites') {
+    if (command.type === 'delete-site')
+      ensureExpected(
+        space.sites.find((item) => item.id === command.id),
+        command.expected,
+      );
     const ids = new Set(command.type === 'delete-site' ? [command.id] : command.ids);
     if ([...ids].some((id) => !space.sites.some((item) => item.id === id)))
       throw new AppError('messages.theSiteDoesNotExist');
     space.sites = space.sites.filter((item) => !ids.has(item.id));
-    ids.forEach((id) => tombstone('site', id));
+    ids.forEach((id) =>
+      tombstone('site', id, command.type === 'delete-site' ? command.deletionId : undefined),
+    );
     return;
   }
   if (command.type === 'move-sites') {

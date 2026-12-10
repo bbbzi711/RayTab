@@ -6,15 +6,12 @@ import {
   useImperativeHandle,
   useRef,
   type Ref,
-  type ReactNode,
-  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { RayTabMark } from '@/components/ui/raytab-mark';
 import { toast } from 'sonner';
 import { AppError, errorMessage } from '@/lib/errors';
-import { groupPrivacyActions, NavigationMenuItems, type NavigationAction } from './NavigationMenu';
+import { NavigationMenuItems, type NavigationAction } from './NavigationMenu';
 import { useShallow } from 'zustand/react/shallow';
 import {
   DndContext,
@@ -33,22 +30,16 @@ import {
   sortableKeyboardCoordinates,
 } from '@dnd-kit/sortable';
 import {
-  ArrowDown,
-  ArrowUp,
-  FolderOpen,
+  Copy,
+  Folder as FolderIcon,
+  FolderMinus,
   House,
-  Layers3,
-  PanelLeftClose,
-  PanelLeftOpen,
-  LockKeyhole,
   Plus,
-  ListChecks,
-  CheckSquare,
-  Square,
   Pencil,
   FolderInput,
   Trash2,
 } from 'lucide-react';
+import { repository } from '@/storage/repository';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import {
@@ -62,14 +53,14 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent } from '@/component
 import { selectEffectiveSettings, useRayTabStore } from '@/storage/store';
 import type { Command } from '@/storage/operations';
 import type { GroupTab } from '@/storage/group-privacy';
-import { useConfirm } from '@/components/ui/confirm-dialog';
-import { type Site, type Folder, type Group, type SpaceId } from '@/storage/model';
+import { type Site, type Folder, type SpaceId } from '@/storage/model';
+import { groupIcons } from './group-icons';
 import { SiteIcon } from './SiteIcon';
 import { cn } from '@/lib/utils';
 import { SiteCard, FolderCard, FolderPreview, SiteTitle } from './NavigationCards';
 import { SiteEditor } from './SiteEditor';
-import { NameDialog, MoveDialog } from './NavigationDialogs';
-import { navigationDropCommand, type NavigationDrag } from './navigation-drop';
+import { InlineName, NameDialog } from './NavigationDialogs';
+import { navigationDropCommand, reorderDroppedGroup, type NavigationDrag } from './navigation-drop';
 import {
   createNavigationCollision,
   resolveDropTarget,
@@ -78,7 +69,10 @@ import {
   FolderModalDropTargets,
 } from './NavigationDrag';
 
-export type NavigationHandle = { addSite: () => void; addFolder: () => void; organize: () => void };
+export type NavigationHandle = {
+  addSite: () => void;
+  addFolder: () => void;
+};
 
 export interface NavigationPageProps {
   spaceId: 'normal' | 'private';
@@ -86,23 +80,20 @@ export interface NavigationPageProps {
   active: boolean;
   groupTabs: GroupTab[];
   showGrid: boolean;
-  showHidden: boolean;
-  legacyLocked: boolean;
   onSelectGroup: (group?: GroupTab) => void;
-  onGroupWheel: (event: WheelEvent) => void;
-  onToggleHidden: () => void;
+  onImportBookmarks: () => void;
+  onReorderGroup: (group: GroupTab, beforeId?: string) => void;
+  onAddGroup: (anchor: HTMLElement) => void;
+  onEditGroup: (group: GroupTab) => void;
   onDeleteGroup: (group: GroupTab) => void;
-  onPrivacyChange: (group: GroupTab, hidden?: boolean) => void;
-  onRequestUnlock: () => Promise<boolean>;
-  groupsCollapsed: boolean;
-  onToggleGroups: () => void;
-  settingsAction?: ReactNode;
   ref?: Ref<NavigationHandle>;
 }
 
 const byOrder = (a: { order: number; id: string }, b: { order: number; id: string }) =>
   a.order - b.order || a.id.localeCompare(b.id);
 const groupTabClass = 'home-group-tab min-w-0 focus-visible:ring-current';
+
+type ActiveDrag = (NavigationDrag | { type: 'group'; id: string }) & { pointer: boolean };
 
 type RootItem = { kind: 'folder'; folder: Folder } | { kind: 'site'; site: Site };
 
@@ -113,17 +104,12 @@ export function NavigationPage({
   active,
   groupTabs,
   showGrid,
-  showHidden,
-  legacyLocked,
   onSelectGroup,
-  onGroupWheel,
-  onToggleHidden,
+  onReorderGroup,
+  onImportBookmarks,
+  onAddGroup,
+  onEditGroup,
   onDeleteGroup,
-  onPrivacyChange,
-  onRequestUnlock,
-  groupsCollapsed,
-  onToggleGroups,
-  settingsAction,
 }: NavigationPageProps) {
   const space = useRayTabStore((store) => store.state?.spaces[spaceId])!;
   const settings = useRayTabStore(useShallow((store) => selectEffectiveSettings(store, 'normal')))!;
@@ -134,7 +120,6 @@ export function NavigationPage({
   );
   const dispatch = useRayTabStore((store) => store.dispatch);
   const { t } = useTranslation();
-  const [confirm, confirmDialog] = useConfirm();
 
   const run = useCallback(
     async (command: Command) => {
@@ -157,16 +142,9 @@ export function NavigationPage({
     ]),
   );
   const groupStrip = useRef<HTMLDivElement>(null);
-  const pendingClick = useRef<{ count: number; timer: ReturnType<typeof setTimeout> } | null>(null);
-  const firstGestureGroup = groupTabs.find((group) => !group.hidden && !group.encrypted);
-  const hasHiddenGroups = legacyLocked || groupTabs.some((group) => group.hidden);
-  const visibleTabs = groupTabs.filter((group) => showHidden || !group.hidden);
+  const firstPublicGroup = groupTabs[0];
+  const visibleTabs = groupTabs;
 
-  const clearPendingClick = () => {
-    if (pendingClick.current) clearTimeout(pendingClick.current.timer);
-    pendingClick.current = null;
-  };
-  useEffect(() => clearPendingClick, [active, firstGestureGroup?.id, firstGestureGroup?.spaceId]);
   useEffect(() => {
     if (active) {
       groupStrip.current
@@ -175,25 +153,28 @@ export function NavigationPage({
     }
   }, [active, activeGroup.id]);
 
-  const activateTab = (event: ReactMouseEvent, tab: GroupTab) => {
-    const previousCount = pendingClick.current?.count ?? 0;
-    clearPendingClick();
-    if (!hasHiddenGroups || tab !== firstGestureGroup || !event.detail) {
-      onSelectGroup(tab);
-      return;
-    }
-    if (previousCount === 2) {
-      onToggleHidden();
-      return;
-    }
-    pendingClick.current = {
-      count: previousCount + 1,
-      timer: setTimeout(() => {
-        pendingClick.current = null;
-        onSelectGroup(tab);
-      }, 350),
+  useEffect(() => {
+    const strip = groupStrip.current;
+    if (!strip) return;
+    const update = () => {
+      const horizontal =
+        settings.sidebarPosition === 'center' || window.matchMedia('(max-width: 640px)').matches;
+      const offset = horizontal ? strip.scrollLeft : strip.scrollTop;
+      const remaining = horizontal
+        ? strip.scrollWidth - strip.clientWidth
+        : strip.scrollHeight - strip.clientHeight;
+      strip.toggleAttribute('data-overflow-start', offset > 1);
+      strip.toggleAttribute('data-overflow-end', remaining - offset > 1);
     };
-  };
+    const observer = new ResizeObserver(update);
+    observer.observe(strip);
+    strip.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      strip.removeEventListener('scroll', update);
+    };
+  }, [visibleTabs.length, settings.sidebarMode, settings.sidebarPosition]);
 
   const rootItems = useMemo<RootItem[]>(() => {
     const folders = space.folders
@@ -235,46 +216,32 @@ export function NavigationPage({
     [space.folders, selectedFolderId],
   );
 
-  const managementLocation = JSON.stringify([spaceId, activeGroup.id, selectedFolderId]);
-  const [managedLocation, setManagedLocation] = useState<string | null>(null);
-  const manageMode = managedLocation === managementLocation;
-  const setManageMode = useCallback(
-    (enabled: boolean) => setManagedLocation(enabled ? managementLocation : null),
-    [managementLocation],
-  );
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingSite, setEditingSite] = useState<Site | undefined>();
-  const [nameTarget, setNameTarget] = useState<{
-    type: 'group' | 'folder';
-    item?: Group | Folder;
-    groupSpaceId?: SpaceId;
-  } | null>(null);
-  const [moveTarget, setMoveTarget] = useState<{
-    type: 'site' | 'folder' | 'sites';
-    item?: Site | Folder;
-    ids?: string[];
-  } | null>(null);
-
+  const [editorDestination, setEditorDestination] = useState<
+    { spaceId: SpaceId; groupId: string; folderId: string | null } | undefined
+  >();
+  const [renamingGroup, setRenamingGroup] = useState<string>();
+  const [renamingId, setRenamingId] = useState<string>();
+  const renamingFolder = Boolean(selectedFolderId && selectedFolderId === renamingId);
+  const [nameTarget, setNameTarget] = useState<{ type: 'folder'; item?: Folder } | null>(null);
   useImperativeHandle(
     ref,
     () => ({
       addSite: () => {
         if (!showGrid) return;
         setEditingSite(undefined);
+        setEditorDestination(undefined);
         setEditorOpen(true);
       },
       addFolder: () => {
         if (showGrid) setNameTarget({ type: 'folder' });
       },
-      organize: () => {
-        if (showGrid) setManageMode(true);
-      },
     }),
-    [showGrid, setManageMode],
+    [showGrid],
   );
 
-  const [activeDrag, setActiveDrag] = useState<NavigationDrag | null>(null);
+  const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
 
   const activeSite = useMemo(
     () =>
@@ -298,19 +265,22 @@ export function NavigationPage({
   const collisionDetection = useMemo(
     () =>
       createNavigationCollision({
-        activeDrag,
+        activeDrag: activeDrag?.type === 'group' ? null : activeDrag,
         selectedFolderId,
         space,
       }),
     [activeDrag, selectedFolderId, space],
   );
 
-  const handleDragStart = useCallback(({ active }: DragStartEvent) => {
+  const handleDragStart = useCallback(({ active, activatorEvent }: DragStartEvent) => {
+    const pointer = !(activatorEvent instanceof KeyboardEvent);
     const id = String(active.id);
     if (id.startsWith('site:')) {
-      setActiveDrag({ type: 'site', id: id.replace('site:', '') });
+      setActiveDrag({ pointer, type: 'site', id: id.replace('site:', '') });
     } else if (id.startsWith('folder:')) {
-      setActiveDrag({ type: 'folder', id: id.replace('folder:', '') });
+      setActiveDrag({ pointer, type: 'folder', id: id.replace('folder:', '') });
+    } else if (id.startsWith('group-sort:')) {
+      setActiveDrag({ pointer, type: 'group', id: id.replace('group-sort:', '') });
     }
   }, []);
 
@@ -320,6 +290,17 @@ export function NavigationPage({
       if (!over) return;
 
       const activeId = String(active.id);
+      if (activeId.startsWith('group-sort:')) {
+        const overId = String(over.id);
+        if (overId.startsWith('group-sort:'))
+          reorderDroppedGroup(
+            groupTabs,
+            activeId.replace('group-sort:', ''),
+            overId.replace('group-sort:', ''),
+            onReorderGroup,
+          );
+        return;
+      }
       const drag: NavigationDrag = activeId.startsWith('site:')
         ? { type: 'site', id: activeId.replace('site:', '') }
         : { type: 'folder', id: activeId.replace('folder:', '') };
@@ -330,26 +311,20 @@ export function NavigationPage({
       );
 
       if (!drop) return;
-      if (drop.type === 'container') {
-        const destination = groupTabs.find((group) => group.id === drop.groupId);
-        if (destination && destination.spaceId !== spaceId) {
-          if (destination.encrypted && !(await onRequestUnlock())) return;
-          const location = {
-            spaceId,
-            destinationSpaceId: destination.spaceId,
-            id: drag.id,
-            groupId: destination.id,
-          };
-          if (drag.type === 'site')
-            await run({ type: 'move-site', ...location, folderId: drop.folderId });
-          else if (drop.folderId === null) await run({ type: 'move-folder', ...location });
-          return;
-        }
+      const command = navigationDropCommand(
+        space,
+        spaceId,
+        drag,
+        drop,
+        drop.type === 'site-center'
+          ? { folderId: crypto.randomUUID(), name: t('messages.newFolder') }
+          : undefined,
+      );
+      if (command && (await run(command)) && command.type === 'create-folder-from-sites') {
+        setRenamingId(command.folderId);
       }
-      const command = navigationDropCommand(space, spaceId, drag, drop);
-      if (command) await run(command);
     },
-    [space, spaceId, groupTabs, onRequestUnlock, run],
+    [space, spaceId, groupTabs, onReorderGroup, run, t],
   );
 
   const handleDragCancel = useCallback(() => {
@@ -357,49 +332,17 @@ export function NavigationPage({
   }, []);
 
   useEffect(() => {
-    setSelectedIds(new Set());
-    setManagedLocation((current) => (current === managementLocation ? current : null));
-  }, [managementLocation]);
-
-  useEffect(() => {
-    if (!active) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key !== 'Escape' ||
-        e.defaultPrevented ||
-        e.isComposing ||
-        document.querySelector(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
-        )
-      )
-        return;
-      if (!selectedFolderId && !editorOpen && !nameTarget && !moveTarget && manageMode) {
-        setManageMode(false);
-        setSelectedIds(new Set());
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, selectedFolderId, editorOpen, nameTarget, moveTarget, manageMode, setManageMode]);
-
-  const toggleSelection = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
+    setRenamingId((id) => (id === selectedFolderId ? id : undefined));
+  }, [selectedFolderId]);
 
   const iconPixels = settings.cardSize * settings.iconSizeRatio;
-  // Keep the saved icon size, but don't add a second invisible gutter inside each tile.
-  const tilePixels = Math.max(44, iconPixels);
+  const minTileWidth = settings.showSiteTitle ? 'var(--site-title-width)' : '44px';
   const gridStyle = {
-    '--site-card-size': `${tilePixels}px`,
+    '--site-card-size': `max(var(--site-icon-size), ${minTileWidth})`,
     '--site-icon-size': `${iconPixels}px`,
     '--site-grid-gap': `${settings.iconSpacing}px`,
     '--site-icon-radius': `${settings.iconRadius}%`,
-    maxWidth: `${tilePixels * settings.maxCardsPerRow + settings.iconSpacing * (settings.maxCardsPerRow - 1) + 16}px`,
+    maxWidth: `calc(var(--site-card-size) * ${settings.maxCardsPerRow} + var(--site-grid-gap) * ${settings.maxCardsPerRow - 1} + 16px)`,
     margin: '0 auto',
   } as React.CSSProperties;
 
@@ -408,183 +351,270 @@ export function NavigationPage({
     const isNew = !nameTarget.item;
     const id = isNew ? crypto.randomUUID() : nameTarget.item!.id;
     const expected = isNew ? undefined : nameTarget.item!.updatedAt;
-    if (nameTarget.type === 'group') {
-      const destination = isNew ? 'normal' : (nameTarget.groupSpaceId ?? spaceId);
-      await dispatch({ type: 'save-group', spaceId: destination, id, name, expected });
-      if (isNew)
-        onSelectGroup({
-          id,
-          name,
-          order: 0,
-          spaceId: destination,
-          encrypted: false,
-          hidden: false,
-        });
-    } else {
-      await dispatch({ type: 'save-folder', spaceId, id, groupId: activeGroup.id, name, expected });
-    }
+    await dispatch({ type: 'save-folder', spaceId, id, groupId: activeGroup.id, name, expected });
   };
 
-  const handleMoveSave = async (groupId: string, folderId: string | null) => {
-    if (!moveTarget) return false;
-    const destination = groupTabs.find((group) => group.id === groupId);
-    if (!destination) throw new AppError('messages.theDestinationGroupDoesNotExist');
-    if (destination.encrypted && !(await onRequestUnlock())) return 'cancelled' as const;
-    const destinationSpaceId = destination.spaceId;
-    if (moveTarget.type === 'site' && moveTarget.item) {
-      const site = space.sites.find((item) => item.id === moveTarget.item!.id);
-      if (site?.groupId === groupId && site.folderId === folderId) return false;
-      await dispatch({
-        type: 'move-site',
-        spaceId,
-        destinationSpaceId,
-        id: moveTarget.item.id,
-        groupId,
-        folderId,
-      });
-    } else if (moveTarget.type === 'folder' && moveTarget.item) {
-      if (space.folders.find((item) => item.id === moveTarget.item!.id)?.groupId === groupId)
-        return false;
-      await dispatch({
-        type: 'move-folder',
-        spaceId,
-        destinationSpaceId,
-        id: moveTarget.item.id,
-        groupId,
-      });
-    } else if (moveTarget.type === 'sites' && moveTarget.ids) {
-      const ids = moveTarget.ids.filter((id) => {
-        const site = space.sites.find((item) => item.id === id);
-        return site?.groupId !== groupId || site.folderId !== folderId;
-      });
-      if (!ids.length) return false;
-      await dispatch({ type: 'move-sites', spaceId, destinationSpaceId, ids, groupId, folderId });
-      setSelectedIds(new Set());
-      setManageMode(false);
-    }
-    return true;
-  };
-
-  const openEditor = (site?: Site) => {
+  const openEditor = (
+    site?: Site,
+    destination?: { spaceId: SpaceId; groupId: string; folderId: string | null },
+  ) => {
     setEditingSite(site);
+    setEditorDestination(destination);
     setEditorOpen(true);
   };
-  const siteActions = (site: Site): NavigationAction[] => [
-    { id: 'edit', label: t('messages.editSite'), icon: Pencil, run: () => openEditor(site) },
-    {
-      id: 'move',
-      label: t('messages.move'),
-      icon: FolderInput,
-      run: () => setMoveTarget({ type: 'site', item: site }),
-    },
-    {
-      id: 'delete',
-      icon: Trash2,
-      label: t('messages.delete'),
-      destructive: true,
-      separator: true,
-      run: async () => {
-        if (
-          await confirm({
-            title: t('messages.deleteThisSite'),
-            description: site.title,
-            confirmText: t('messages.delete'),
-            cancelText: t('messages.cancel'),
-            variant: 'destructive',
-          })
-        ) {
-          if (await run({ type: 'delete-site', spaceId, id: site.id }))
-            toast.success(t('messages.deleted'));
-        }
-      },
-    },
-  ];
-  const folderActions = (folder: Folder): NavigationAction[] => [
-    {
-      id: 'rename',
-      label: t('messages.rename'),
-      icon: Pencil,
-      run: () => setNameTarget({ type: 'folder', item: folder }),
-    },
-    {
-      id: 'move',
-      label: t('messages.move'),
-      icon: FolderInput,
-      run: () => setMoveTarget({ type: 'folder', item: folder }),
-    },
-    {
-      id: 'organize',
-      label: t('navigation.organizeContents'),
-      icon: ListChecks,
-      run: async () => {
-        if (
-          await run({
-            type: 'select-folder',
-            spaceId,
-            groupId: folder.groupId,
-            folderId: folder.id,
-          })
-        )
-          setManagedLocation(JSON.stringify([spaceId, folder.groupId, folder.id]));
-      },
-    },
-    {
-      id: 'dissolve',
-      label: t('messages.dissolveFolder'),
-      icon: FolderOpen,
-      separator: true,
-      destructive: true,
-      run: async () => {
-        if (
-          await confirm({
-            title: t('messages.dissolveThisFolder'),
-            description: t('messages.sitesInThisFolderWillMoveToTheCurrentGroupAndRemain'),
-            confirmText: t('messages.dissolveFolder'),
-            cancelText: t('messages.cancel'),
-            variant: 'destructive',
-          })
-        ) {
-          if (await run({ type: 'delete-folder', spaceId, id: folder.id }))
-            toast.success(t('messages.deleted'));
-        }
-      },
-    },
-  ];
-  const groupActions = (tab: GroupTab): NavigationAction[] => {
-    const index = groupTabs.indexOf(tab);
-    const reorder = async (beforeId?: string) => {
-      if (tab.encrypted && !(await onRequestUnlock())) return;
-      return run({ type: 'move-group', spaceId: tab.spaceId, id: tab.id, beforeId });
+
+  const moveSites = async (ids: string[], destination: GroupTab, folderId: string | null) => {
+    if (
+      await run({
+        type: 'move-sites',
+        spaceId,
+        destinationSpaceId: destination.spaceId,
+        ids,
+        groupId: destination.id,
+        folderId,
+      })
+    ) {
+      toast.success(t('navigation.moved'));
+    }
+  };
+
+  const quickMoveFolder = async (folder: Folder, destination: GroupTab) => {
+    if (folder.groupId === destination.id) return;
+    if (
+      await run({
+        type: 'move-folder',
+        spaceId,
+        destinationSpaceId: destination.spaceId,
+        id: folder.id,
+        groupId: destination.id,
+      })
+    ) {
+      toast.success(t('navigation.moved'));
+    }
+  };
+
+  const iconForGroup = (tab: GroupTab) =>
+    tab.icon && tab.icon !== 'auto'
+      ? groupIcons[tab.icon]
+      : tab === firstPublicGroup
+        ? House
+        : groupIcons.auto;
+
+  const moveTargets = (
+    source: Pick<Site, 'groupId' | 'folderId'>,
+    ids: string[],
+  ): NavigationAction[] =>
+    groupTabs.flatMap((group) => {
+      const groupFolders = folders.filter((folder) => folder.groupId === group.id).sort(byOrder);
+      const isHere = source.groupId === group.id && source.folderId === null;
+      return [
+        {
+          id: `move-group-${group.id}`,
+          label: group.name,
+          icon: iconForGroup(group),
+          checked: isHere,
+          disabled: isHere,
+          run: () => moveSites(ids, group, null),
+        },
+        ...groupFolders.map((folder) => {
+          const isInFolder = source.groupId === group.id && source.folderId === folder.id;
+          return {
+            id: `move-folder-${folder.id}`,
+            label: folder.name,
+            icon: FolderIcon,
+            indent: true,
+            checked: isInFolder,
+            disabled: isInFolder,
+            run: () => moveSites(ids, group, folder.id),
+          };
+        }),
+      ];
+    });
+
+  const showUndo = (message: string, restore: () => Promise<void>) => {
+    let pending: (() => Promise<void>) | undefined = restore;
+    let unsubscribe: (() => void) | undefined;
+    const release = () => {
+      pending = undefined;
+      unsubscribe?.();
     };
+    if (spaceId === 'private' && useRayTabStore.getState().state?.privateSecurity.locked) return;
+    const toastId = toast.success(message, {
+      duration: 5000,
+      onDismiss: release,
+      onAutoClose: release,
+      action: {
+        label: t('navigation.undo'),
+        onClick: (event) => {
+          if (!pending) return;
+          event.preventDefault();
+          const undo = pending;
+          pending = undefined;
+          void undo()
+            .then(() => {
+              release();
+              toast.dismiss(toastId);
+              toast.success(t('navigation.undone'));
+            })
+            .catch((reason) => {
+              toast.error(errorMessage(reason));
+              if (toast.getToasts().some((entry) => entry.id === toastId)) pending = undo;
+            });
+        },
+      },
+    });
+    if (spaceId === 'private')
+      unsubscribe = useRayTabStore.subscribe((store) => {
+        if (store.state?.privateSecurity.locked) {
+          release();
+          toast.dismiss(toastId);
+        }
+      });
+  };
+  const deleteSite = async (site: Site) => {
+    const deletionId = crypto.randomUUID();
+    try {
+      const resourceId = site.icon.source !== 'text' && site.icon.resourceId;
+      const assets = new Map<string, Blob>();
+      if (resourceId) {
+        const blob = await repository.resource(resourceId);
+        if (!blob) throw new AppError('navigation.noImage');
+        assets.set(resourceId, blob);
+      }
+      await dispatch({
+        type: 'delete-site',
+        spaceId,
+        id: site.id,
+        expected: site.updatedAt,
+        deletionId,
+      });
+      showUndo(t('navigation.siteDeleted', { name: site.title }), () =>
+        dispatch(
+          {
+            type: 'save-site',
+            spaceId,
+            id: site.id,
+            groupId: site.groupId,
+            folderId: site.folderId,
+            site,
+            restore: { deletionId, order: site.order, createdAt: site.createdAt },
+          },
+          assets,
+        ),
+      );
+    } catch (reason) {
+      toast.error(errorMessage(reason));
+    }
+  };
+  const dissolveFolder = async (folder: Folder) => {
+    const siteIds = space.sites
+      .filter((site) => site.folderId === folder.id)
+      .sort(byOrder)
+      .map((site) => site.id);
+    const deletionId = crypto.randomUUID();
+    if (
+      await run({
+        type: 'delete-folder',
+        spaceId,
+        id: folder.id,
+        expected: folder.updatedAt,
+        siteIds,
+        deletionId,
+      })
+    ) {
+      showUndo(t('navigation.folderDissolved', { name: folder.name }), () =>
+        dispatch({
+          type: 'save-folder',
+          spaceId,
+          id: folder.id,
+          groupId: folder.groupId,
+          name: folder.name,
+          restore: { deletionId, order: folder.order, createdAt: folder.createdAt, siteIds },
+        }),
+      );
+    }
+  };
+
+  const siteActions = (site: Site): NavigationAction[] => {
+    return [
+      {
+        id: 'edit',
+        label: t('messages.editSite'),
+        icon: Pencil,
+        run: () => openEditor(site),
+      },
+      {
+        id: 'move',
+        label: t('messages.move'),
+        icon: FolderInput,
+        children: moveTargets(site, [site.id]),
+      },
+      {
+        id: 'copy-url',
+        label: t('navigation.copyLink'),
+        icon: Copy,
+        run: async () => {
+          try {
+            await navigator.clipboard.writeText(site.url);
+            toast.success(t('navigation.linkCopied'));
+          } catch (reason) {
+            toast.error(errorMessage(reason));
+          }
+        },
+      },
+      {
+        id: 'delete',
+        icon: Trash2,
+        label: t('messages.delete'),
+        destructive: true,
+        separator: true,
+        run: () => deleteSite(site),
+      },
+    ];
+  };
+  const folderActions = (folder: Folder): NavigationAction[] => {
+    const moveTargets: NavigationAction[] = groupTabs.map((group) => {
+      const isHere = folder.groupId === group.id;
+      return {
+        id: `move-folder-group-${group.id}`,
+        label: group.name,
+        icon: iconForGroup(group),
+        checked: isHere,
+        disabled: isHere,
+        run: () => quickMoveFolder(folder, group),
+      };
+    });
     return [
       {
         id: 'rename',
         label: t('messages.rename'),
         icon: Pencil,
-        run: async () => {
-          if (tab.encrypted && !(await onRequestUnlock())) return;
-          const group = useRayTabStore
-            .getState()
-            .state?.spaces[tab.spaceId].groups.find((item) => item.id === tab.id);
-          if (group) setNameTarget({ type: 'group', item: group, groupSpaceId: tab.spaceId });
-          else toast.error(t('messages.theDestinationGroupDoesNotExist'));
-        },
+        run: () => setNameTarget({ type: 'folder', item: folder }),
       },
       {
-        id: 'earlier',
-        label: t('messages.moveEarlier'),
-        icon: ArrowUp,
-        disabled: index === 0,
-        run: () => reorder(groupTabs[index - 1]?.id),
+        id: 'move',
+        label: t('messages.move'),
+        icon: FolderInput,
+        children: moveTargets,
       },
       {
-        id: 'later',
-        label: t('messages.moveLater'),
-        icon: ArrowDown,
-        disabled: index === groupTabs.length - 1,
-        run: () => reorder(groupTabs[index + 2]?.id),
+        id: 'dissolve',
+        label: t('messages.dissolveFolder'),
+        icon: FolderMinus,
+        separator: true,
+        destructive: true,
+        run: () => dissolveFolder(folder),
       },
-      ...groupPrivacyActions(tab, t, onPrivacyChange),
+    ];
+  };
+  const groupActions = (tab: GroupTab): NavigationAction[] => {
+    return [
+      {
+        id: 'edit',
+        label: t('navigation.editGroup'),
+        icon: Pencil,
+        run: () => onEditGroup(tab),
+      },
       {
         id: 'delete',
         label: t('messages.delete'),
@@ -596,165 +626,94 @@ export function NavigationPage({
     ];
   };
 
+  const groupTooltipSide =
+    settings.sidebarPosition === 'left'
+      ? 'right'
+      : settings.sidebarPosition === 'right'
+        ? 'left'
+        : 'bottom';
+
+  const handleRailKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (
+      event.defaultPrevented ||
+      !(event.target instanceof HTMLButtonElement) ||
+      event.target.dataset.groupDragging
+    )
+      return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+    const index = buttons.indexOf(event.target);
+    const horizontal =
+      settings.sidebarPosition === 'center' || window.matchMedia('(max-width: 640px)').matches;
+    let target: HTMLButtonElement | undefined;
+    if (event.key === (horizontal ? 'ArrowLeft' : 'ArrowUp')) target = buttons.at(index - 1);
+    else if (event.key === (horizontal ? 'ArrowRight' : 'ArrowDown'))
+      target = buttons[(index + 1) % buttons.length];
+    else if (event.key === 'Home') target = buttons[0];
+    else if (event.key === 'End')
+      target = buttons.filter((button) => button.dataset.groupId).at(-1);
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+    const group = visibleTabs.find((tab) => tab.id === target.dataset.groupId);
+    if (group) onSelectGroup(group);
+  };
+
   const renderGroupTab = (tab: GroupTab) => {
-    const GroupIcon = tab.encrypted ? LockKeyhole : tab === firstGestureGroup ? House : Layers3;
-    const button = (
-      <Button
-        type="button"
-        variant="navigation"
-        size="rail"
-        aria-label={tab.name}
-        aria-pressed={tab.spaceId === spaceId && tab.id === activeGroup.id}
-        className={cn(groupTabClass, 'shrink-0')}
-        onClick={(event) => activateTab(event, tab)}
-      >
-        <GroupIcon className="size-5" aria-hidden="true" />
-        <span className="home-group-name truncate">{tab.name}</span>
-      </Button>
-    );
+    const group =
+      renamingGroup === tab.id ? space.groups.find((item) => item.id === tab.id) : undefined;
+    if (group)
+      return (
+        <InlineName
+          key={tab.id}
+          item={group}
+          label={t('navigation.editGroup')}
+          onSave={(name, expected) =>
+            dispatch({ type: 'save-group', spaceId: tab.spaceId, id: tab.id, name, expected })
+          }
+          onClose={() => setRenamingGroup(undefined)}
+        />
+      );
+    const GroupIcon =
+      tab.icon && tab.icon !== 'auto'
+        ? groupIcons[tab.icon]
+        : tab === firstPublicGroup
+          ? House
+          : groupIcons.auto;
     return (
       <DroppableGroupTab key={tab.id} group={tab} className="min-w-0 shrink-0">
-        <ContextMenu>
-          <Tooltip content={tab.name}>
-            <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-          </Tooltip>
-          <ContextMenuContent>
-            <NavigationMenuItems actions={groupActions(tab)} />
-          </ContextMenuContent>
-        </ContextMenu>
+        {({ attributes, listeners, setActivatorNodeRef }) => (
+          <ContextMenu>
+            <Tooltip content={tab.name} side={groupTooltipSide}>
+              <ContextMenuTrigger asChild>
+                <Button
+                  {...attributes}
+                  {...listeners}
+                  ref={setActivatorNodeRef}
+                  tabIndex={tab.id === (showGrid ? activeGroup.id : visibleTabs[0]?.id) ? 0 : -1}
+                  data-group-id={tab.id}
+                  data-group-dragging={attributes['aria-pressed'] || undefined}
+                  type="button"
+                  variant="navigation"
+                  size="rail"
+                  aria-label={tab.name}
+                  aria-pressed={tab.spaceId === spaceId && tab.id === activeGroup.id}
+                  className={cn(groupTabClass, 'shrink-0')}
+                  onDoubleClick={() => setRenamingGroup(tab.id)}
+                  onClick={() => onSelectGroup(tab)}
+                >
+                  <GroupIcon className="home-group-tab-icon shrink-0" aria-hidden="true" />
+                  <span className="home-group-name truncate">{tab.name}</span>
+                </Button>
+              </ContextMenuTrigger>
+            </Tooltip>
+            <ContextMenuContent>
+              <NavigationMenuItems actions={groupActions(tab)} />
+            </ContextMenuContent>
+          </ContextMenu>
+        )}
       </DroppableGroupTab>
     );
   };
-
-  const renderToolbar = (currentSites: Site[]) => {
-    const allSelected = currentSites.length > 0 && currentSites.every((s) => selectedIds.has(s.id));
-    const selectLabel = allSelected
-      ? t('messages.clearVisibleSelection')
-      : t('messages.selectVisible');
-    const actionClass =
-      'relative min-w-8 text-current after:absolute after:inset-x-2 after:bottom-0.5 after:h-px after:bg-current after:opacity-0 hover:no-underline hover:after:opacity-100 focus-visible:ring-0 focus-visible:after:opacity-100 pointer-coarse:min-h-11 @min-[13rem]:pointer-coarse:min-w-11';
-    const handleToggleAll = () => {
-      if (allSelected) {
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          currentSites.forEach((s) => next.delete(s.id));
-          return next;
-        });
-      } else {
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          currentSites.forEach((s) => next.add(s.id));
-          return next;
-        });
-      }
-    };
-
-    return (
-      <div className="@container mb-4 w-full">
-        <div
-          className={cn(
-            'mx-auto grid w-fit max-w-full grid-cols-[repeat(4,auto)] items-center gap-x-0.5 gap-y-1 text-[color:var(--home-cards-color,#fff)] @min-[34rem]:flex @min-[34rem]:gap-x-1',
-            !selectedFolderId &&
-              'text-shadow-[0_1px_3px_rgb(0_0_0/0.7)] [&_svg]:drop-shadow-[0_1px_2px_rgb(0_0_0/0.65)]',
-          )}
-        >
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className={actionClass}
-            aria-pressed={allSelected}
-            aria-label={selectLabel}
-            title={selectLabel}
-            onClick={handleToggleAll}
-          >
-            {allSelected ? <CheckSquare aria-hidden="true" /> : <Square aria-hidden="true" />}
-            <span className="hidden @min-[34rem]:inline">{selectLabel}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className={actionClass}
-            disabled={selectedIds.size === 0}
-            aria-label={t('messages.moveSelected')}
-            title={t('messages.moveSelected')}
-            onClick={() => setMoveTarget({ type: 'sites', ids: Array.from(selectedIds) })}
-          >
-            <FolderInput aria-hidden="true" />
-            <span className="hidden @min-[34rem]:inline">{t('messages.moveSelected')}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className={actionClass}
-            disabled={selectedIds.size === 0}
-            aria-label={t('messages.deleteSelected')}
-            title={t('messages.deleteSelected')}
-            onClick={async () => {
-              const ok = await confirm({
-                title: t('messages.deleteSelectedSites'),
-                description: t('navigation.selectedSites', { count: selectedIds.size }),
-                confirmText: t('messages.delete'),
-                cancelText: t('messages.cancel'),
-                variant: 'destructive',
-              });
-              if (ok) {
-                if (await run({ type: 'delete-sites', spaceId, ids: Array.from(selectedIds) })) {
-                  setSelectedIds(new Set());
-                }
-              }
-            }}
-          >
-            <Trash2 aria-hidden="true" />
-            <span className="hidden @min-[34rem]:inline">{t('messages.deleteSelected')}</span>
-          </Button>
-          <span
-            role="status"
-            className="col-span-full row-start-2 px-2 py-0.5 text-center text-xs tabular-nums opacity-90"
-          >
-            {t('navigation.selectedSites', { count: selectedIds.size })}
-          </span>
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className={cn(actionClass, 'font-semibold')}
-            onClick={() => {
-              setManageMode(false);
-              setSelectedIds(new Set());
-            }}
-          >
-            {t('messages.done')}
-          </Button>
-        </div>
-      </div>
-    );
-  };
-
-  useEffect(() => {
-    const home = groupStrip.current?.closest<HTMLElement>('.home-shell');
-    if (!home || !active || activeDrag) return;
-    const onWheel = (event: WheelEvent) => {
-      // The homepage switches groups; the rail and form controls keep native scrolling.
-      if (
-        !(event.target instanceof Element) ||
-        event.target.closest(
-          '.home-group-rail, input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"], [role="spinbutton"]',
-        ) ||
-        document.querySelector(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
-        )
-      )
-        return;
-      const alreadyPrevented = event.defaultPrevented;
-      onGroupWheel(event);
-      if (!alreadyPrevented && event.defaultPrevented) clearPendingClick();
-    };
-    home.addEventListener('wheel', onWheel, { passive: false });
-    return () => home.removeEventListener('wheel', onWheel);
-  }, [active, activeDrag, onGroupWheel]);
 
   return (
     <DndContext
@@ -766,69 +725,34 @@ export function NavigationPage({
       onDragCancel={handleDragCancel}
     >
       <div className="flex min-h-0 w-full flex-1 flex-col items-center text-[color:var(--home-tabs-color)]">
-        <div className="home-group-rail">
-          <nav aria-label={t('messages.groupNavigation')} className="home-group-nav">
-            <div className="home-group-header">
-              <div className="home-group-brand" title="RayTab">
-                <RayTabMark className="size-6" />
-              </div>
-            </div>
+        <div className="home-group-rail" data-dragging={activeDrag ? 'true' : undefined}>
+          <nav
+            aria-label={t('messages.groupNavigation')}
+            className="home-group-nav glass-capsule"
+            onKeyDown={handleRailKeyDown}
+          >
             <div ref={groupStrip} className="home-group-strip">
-              {visibleTabs.map(renderGroupTab)}
-              {showHidden && legacyLocked && (
-                <Button
-                  type="button"
-                  variant="navigation"
-                  size="rail"
-                  className={groupTabClass}
-                  aria-label={t('navigation.unlockLegacyGroups')}
-                  onClick={() => onSelectGroup()}
-                >
-                  <LockKeyhole className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="home-group-name truncate">
-                    {t('navigation.unlockLegacyGroups')}
-                  </span>
-                </Button>
-              )}
-              <Tooltip content={t('messages.addGroup')} side="right">
-                <Button
-                  type="button"
-                  variant="navigation"
-                  size="rail-action"
-                  className="home-add-group"
-                  aria-label={t('messages.addGroup')}
-                  onClick={() => setNameTarget({ type: 'group' })}
-                >
-                  <Plus className="size-5" aria-hidden="true" />
-                </Button>
-              </Tooltip>
-            </div>
-            <div className="home-group-footer">
-              <Tooltip
-                content={t(
-                  groupsCollapsed ? 'navigation.expandGroups' : 'navigation.collapseGroups',
-                )}
-                side="right"
+              <SortableContext
+                items={visibleTabs.map((group) => `group-sort:${group.id}`)}
+                strategy={rectSortingStrategy}
               >
-                <Button
-                  type="button"
-                  variant="navigation"
-                  size="rail-action"
-                  aria-label={t(
-                    groupsCollapsed ? 'navigation.expandGroups' : 'navigation.collapseGroups',
-                  )}
-                  aria-expanded={!groupsCollapsed}
-                  onClick={onToggleGroups}
-                >
-                  {groupsCollapsed ? (
-                    <PanelLeftOpen className="size-4" />
-                  ) : (
-                    <PanelLeftClose className="size-4" />
-                  )}
-                </Button>
-              </Tooltip>
-              {settingsAction}
+                {visibleTabs.map(renderGroupTab)}
+              </SortableContext>
             </div>
+            <div className="home-group-divider" aria-hidden="true" />
+            <Tooltip content={t('messages.addGroup')} side={groupTooltipSide}>
+              <Button
+                type="button"
+                variant="navigation"
+                size="rail-action"
+                className="home-add-group home-rail-action shrink-0"
+                tabIndex={visibleTabs.length ? -1 : 0}
+                aria-label={t('messages.addGroup')}
+                onClick={(event) => onAddGroup(event.currentTarget)}
+              >
+                <Plus className="home-group-tab-icon" aria-hidden="true" />
+              </Button>
+            </Tooltip>
           </nav>
         </div>
 
@@ -839,19 +763,14 @@ export function NavigationPage({
             !showGrid && 'hidden',
           )}
         >
-          {manageMode &&
-            !selectedFolderId &&
-            renderToolbar(
-              rootItems
-                .filter((i) => i.kind === 'site')
-                .map((i) => (i as { kind: 'site'; site: Site }).site),
-            )}
-
-          <div className="w-full min-h-[40vh]">
+          <div key={activeGroup.id} className="group-stage-animated w-full min-h-[40vh]">
             <DroppableRootGrid
               groupId={activeGroup.id}
               style={gridStyle}
-              className="site-grid w-full mb-12 min-h-[200px]"
+              className={cn(
+                'site-grid w-full mb-2 min-h-[200px]',
+                !rootItems.length && 'site-grid--empty',
+              )}
             >
               <SortableContext items={rootSortableIds} strategy={rectSortingStrategy}>
                 {rootItems.map((item) =>
@@ -863,9 +782,6 @@ export function NavigationPage({
                         .filter((s) => s.folderId === item.folder.id)
                         .sort(byOrder)}
                       showTitle={settings.showSiteTitle}
-                      manageMode={false}
-                      disabledDrag={manageMode}
-                      selected={false}
                       onClick={() => {
                         run({
                           type: 'select-folder',
@@ -880,33 +796,49 @@ export function NavigationPage({
                     <SiteCard
                       key={item.site.id}
                       site={item.site}
+                      mergeTarget={
+                        !selectedFolderId &&
+                        !!activeDrag?.pointer &&
+                        activeSite?.folderId === null &&
+                        activeSite.id !== item.site.id
+                      }
                       openInNewTab={settings.openInNewTab}
                       showTitle={settings.showSiteTitle}
-                      manageMode={manageMode}
-                      disabledDrag={manageMode}
-                      selected={selectedIds.has(item.site.id)}
-                      onToggleSelection={() => toggleSelection(item.site.id)}
                       menuActions={siteActions(item.site)}
                     />
                   ),
                 )}
-                {!manageMode && (
-                  <button
-                    type="button"
-                    className="add-site-card cursor-pointer"
-                    aria-label={t('messages.addSite')}
-                    title={t('messages.addSite')}
-                    onClick={() => {
-                      openEditor();
-                    }}
-                  >
-                    <span className="add-site-icon">
-                      <Plus size={22} />
-                    </span>
-                    {settings.showSiteTitle && <SiteTitle title={t('messages.addSite')} />}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="add-site-card cursor-pointer"
+                  aria-label={t('messages.addSite')}
+                  title={t('messages.addSite')}
+                  onClick={() => {
+                    openEditor();
+                  }}
+                >
+                  <span className="add-site-icon">
+                    <Plus size={22} />
+                  </span>
+                  {settings.showSiteTitle && <SiteTitle title={t('messages.addSite')} />}
+                </button>
               </SortableContext>
+              {!rootItems.length && (
+                <div className="col-span-full mt-2 flex flex-col items-center gap-2.5 text-center text-xs text-[color:var(--local-ink,var(--home-cards-color))]">
+                  <p className="[text-shadow:var(--home-title-shadow,none)]">
+                    {t('navigation.emptyGroupHint')}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="glass-capsule h-8 rounded-full px-4 text-xs font-medium text-[color:var(--hud-ink)] hover:bg-[var(--hud-surface-hover)] hover:text-[color:var(--hud-ink)] hover:no-underline"
+                    onClick={onImportBookmarks}
+                  >
+                    {t('settings.importBookmarks')}
+                  </Button>
+                </div>
+              )}
             </DroppableRootGrid>
           </div>
         </div>
@@ -927,48 +859,80 @@ export function NavigationPage({
           <DialogContent
             variant="center"
             closeLabel={t('messages.close')}
-            className="folder-dialog w-full sm:max-w-none max-h-[min(80vh,800px)] overflow-y-auto flex flex-col gap-4 p-6"
+            className="folder-dialog w-full sm:max-w-none max-h-[min(80vh,800px)] overflow-y-auto flex flex-col gap-4 p-6 pb-8"
             style={
               {
                 width: `min(${folderDialogWidth}px, calc(100vw - 2rem))`,
                 maxWidth: `min(${folderDialogWidth}px, calc(100vw - 2rem))`,
                 '--home-cards-color': 'var(--dialog-text)',
+                '--home-title-shadow': 'none',
               } as React.CSSProperties
             }
             onEscapeKeyDown={(event) => {
-              if (activeDrag) event.preventDefault();
+              if (activeDrag || renamingFolder) {
+                event.preventDefault();
+                if (renamingFolder && !event.isComposing) setRenamingId(undefined);
+              }
             }}
           >
-            <DialogHeader>
-              <div className="flex flex-wrap items-center justify-between gap-3 pr-10">
-                <div className="min-w-0 flex-1">
-                  <DialogTitle className="text-xl font-semibold truncate">
-                    {selectedFolder?.name}
-                  </DialogTitle>
-                  <DialogDescription className="text-xs text-muted-foreground mt-0.5">
+            <DialogHeader className="border-b border-[var(--glass-card-border)] pb-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pr-12">
+                <div className="min-w-0 flex-1 text-left">
+                  {renamingFolder && selectedFolder ? (
+                    <div className="flex items-center gap-1.5">
+                      <DialogTitle className="sr-only">{selectedFolder.name}</DialogTitle>
+                      <InlineName
+                        key={selectedFolder.id}
+                        item={selectedFolder}
+                        label={t('messages.renameFolder')}
+                        onSave={(name, expected) =>
+                          dispatch({
+                            type: 'save-folder',
+                            spaceId,
+                            groupId: activeGroup.id,
+                            id: selectedFolder.id,
+                            name,
+                            expected,
+                          })
+                        }
+                        onClose={() => setRenamingId(undefined)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <DialogTitle
+                        className="truncate text-lg font-semibold tracking-tight cursor-pointer rounded-md hover:opacity-80"
+                        title={t('messages.renameFolder')}
+                        onClick={() => {
+                          if (!selectedFolder) return;
+                          setRenamingId(selectedFolder.id);
+                        }}
+                      >
+                        {selectedFolder?.name}
+                      </DialogTitle>
+                      {selectedFolder && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                          aria-label={t('messages.renameFolder')}
+                          title={t('messages.renameFolder')}
+                          onClick={() => {
+                            setRenamingId(selectedFolder.id);
+                          }}
+                        >
+                          <Pencil className="size-3.5" aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
                     {t('navigation.siteCount', { count: folderSites.length })}
                   </DialogDescription>
                 </div>
-                {!manageMode && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rounded-xl shrink-0"
-                    onClick={() => setManageMode(true)}
-                  >
-                    <ListChecks className="ui-icon-action" aria-hidden="true" />
-                    {t('messages.organize')}
-                  </Button>
-                )}
               </div>
             </DialogHeader>
-
-            {activeDrag && (
-              <FolderModalDropTargets activeGroupId={activeGroup.id} groups={groupTabs} />
-            )}
-
-            {manageMode && renderToolbar(folderSites)}
 
             <div className="site-grid w-full" style={gridStyle}>
               <SortableContext items={folderSortableIds} strategy={rectSortingStrategy}>
@@ -978,81 +942,55 @@ export function NavigationPage({
                     site={site}
                     openInNewTab={settings.openInNewTab}
                     showTitle={settings.showSiteTitle}
-                    manageMode={manageMode}
-                    disabledDrag={manageMode}
-                    selected={selectedIds.has(site.id)}
-                    onToggleSelection={() => toggleSelection(site.id)}
                     menuActions={siteActions(site)}
                   />
                 ))}
-                {!manageMode && (
-                  <button
-                    type="button"
-                    className="add-site-card cursor-pointer"
-                    aria-label={t('messages.addSite')}
-                    title={t('messages.addSite')}
-                    onClick={() => {
-                      openEditor();
-                    }}
-                  >
-                    <span className="add-site-icon">
-                      <Plus size={22} />
-                    </span>
-                    {settings.showSiteTitle && <SiteTitle title={t('messages.addSite')} />}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="add-site-card cursor-pointer"
+                  aria-label={t('messages.addSite')}
+                  title={t('messages.addSite')}
+                  onClick={() => {
+                    openEditor();
+                  }}
+                >
+                  <span className="add-site-icon">
+                    <Plus size={22} />
+                  </span>
+                  {settings.showSiteTitle && <SiteTitle title={t('messages.addSite')} />}
+                </button>
               </SortableContext>
             </div>
+
+            {activeDrag && (
+              <FolderModalDropTargets activeGroupId={activeGroup.id} groups={groupTabs} />
+            )}
           </DialogContent>
         </Dialog>
 
         {nameTarget && (
           <NameDialog
-            title={
-              nameTarget.type === 'group'
-                ? nameTarget.item
-                  ? t('messages.renameGroup')
-                  : t('messages.newGroup')
-                : nameTarget.item
-                  ? t('messages.renameFolder')
-                  : t('messages.newFolder')
-            }
+            title={nameTarget.item ? t('messages.renameFolder') : t('messages.newFolder')}
             initialName={nameTarget.item?.name}
             onSave={handleNameSave}
             onClose={() => setNameTarget(null)}
           />
         )}
 
-        {moveTarget && (
-          <MoveDialog
-            title={t('messages.move')}
-            groups={groupTabs}
-            folders={folders}
-            initialGroupId={activeGroupId}
-            initialFolderId={
-              moveTarget.type === 'site'
-                ? space.sites.find((site) => site.id === moveTarget.item?.id)?.folderId
-                : moveTarget.type === 'sites'
-                  ? selectedFolderId
-                  : null
-            }
-            allowFolders={moveTarget.type !== 'folder'}
-            onMove={handleMoveSave}
-            onClose={() => setMoveTarget(null)}
-          />
-        )}
-
         {showGrid && editorOpen && (
           <SiteEditor
             site={editingSite}
-            spaceId={spaceId}
-            groupId={activeGroupId}
-            folderId={selectedFolderId}
-            onClose={() => setEditorOpen(false)}
+            spaceId={editorDestination?.spaceId ?? spaceId}
+            groupId={editorDestination?.groupId ?? activeGroupId}
+            folderId={editorDestination ? editorDestination.folderId : selectedFolderId}
+            groups={groupTabs}
+            folders={folders}
+            onClose={() => {
+              setEditorOpen(false);
+              setEditorDestination(undefined);
+            }}
           />
         )}
-
-        {confirmDialog}
 
         {createPortal(
           <DragOverlay dropAnimation={null} zIndex={100}>

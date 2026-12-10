@@ -84,6 +84,7 @@ export function upgradeSettings(value: unknown, fullSettings = false) {
   return {
     ...(fullSettings && {
       sidebarMode: defaultSettings.sidebarMode,
+      sidebarPosition: defaultSettings.sidebarPosition,
     }),
     ...radius,
     ...rest,

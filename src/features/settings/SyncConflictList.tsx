@@ -30,6 +30,7 @@ const fieldLabels: Record<string, string> = {
   searchEngine: 'settings.search',
   searchEngines: 'settings.manageSearchEngines',
   sidebarMode: 'settings.sidebar',
+  sidebarPosition: 'settings.sidebarPosition',
   background: 'settings.wallpaperSource',
   gradient: 'settings.gradient',
   wallpaperId: 'settings.localWallpaper',
@@ -66,6 +67,8 @@ function summarize(
     if (field === 'theme') return t('settings.themes.' + value, { defaultValue: value });
     if (field === 'sidebarMode')
       return t('settings.sidebarModes.' + value, { defaultValue: value });
+    if (field === 'sidebarPosition')
+      return t('settings.sidebarPositions.' + value, { defaultValue: value });
     if (field === 'background') return t('settings.backgrounds.' + value, { defaultValue: value });
     if (field === 'language')
       return value === 'zh-CN' ? '简体中文' : value === 'en' ? 'English' : value;

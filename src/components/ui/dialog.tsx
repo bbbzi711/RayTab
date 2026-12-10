@@ -1,16 +1,16 @@
 import * as React from 'react';
-import { cn } from 'cn';
 import { XIcon } from 'lucide-react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import { useTranslation } from 'react-i18next';
+import { cn } from '@/lib/utils';
 
 import { Button } from '@/components/ui/button';
 
 const dialogOverlayClass =
-  'fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[6px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0';
+  'fixed inset-0 z-50 bg-slate-950/36 backdrop-blur-[6px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0';
 
 const dialogSurfaceClass =
-  'fixed z-50 rounded-xl border border-border bg-background text-foreground shadow-[var(--dialog-shadow)] outline-none';
+  'fixed z-50 rounded-[var(--radius-panel)] border border-[var(--glass-drawer-border)] bg-[var(--glass-drawer-surface)] text-foreground shadow-[var(--dialog-shadow)] backdrop-blur-2xl backdrop-saturate-150 outline-none';
 
 const centeredDialogClass = cn(
   dialogSurfaceClass,
@@ -65,7 +65,7 @@ function DialogContent({
   showCloseButton?: boolean;
   closeLabel?: string;
   overlayClassName?: string;
-  variant?: 'center' | 'workspace' | 'drawer';
+  variant?: 'center' | 'workspace';
   layout?: 'default' | 'custom';
 }) {
   const { t } = useTranslation();
@@ -88,11 +88,7 @@ function DialogContent({
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay
         className={cn(
-          variant === 'drawer'
-            ? 'bg-transparent backdrop-blur-none'
-            : variant === 'workspace'
-              ? 'bg-slate-950/24 backdrop-blur-xs'
-              : undefined,
+          variant === 'workspace' ? 'bg-transparent backdrop-blur-none' : undefined,
           overlayClassName,
         )}
       />

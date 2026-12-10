@@ -9,7 +9,8 @@ import {
   type SpaceId,
 } from './model';
 
-export type GroupTab = GroupLabel & { spaceId: SpaceId; encrypted: boolean; hidden: boolean };
+export type GroupTab = GroupLabel &
+  Pick<Group, 'icon'> & { spaceId: SpaceId; encrypted: boolean; hidden: boolean };
 
 export const emptyGroupId = (spaceId: SpaceId) => `raytab-empty-${spaceId}`;
 export const isPlaceholderGroup = (id: string) =>
@@ -172,8 +173,9 @@ export function listGroupTabs(state: RayState) {
     encrypted && locked
       ? (state.encryptedGroupIndex?.labels ?? [])
       : state.spaces.private.groups.filter((group) => isUserGroup(state, 'private', group));
-  const tab = (group: GroupLabel, spaceId: SpaceId): GroupTab => ({
+  const tab = (group: GroupLabel & Pick<Group, 'icon'>, spaceId: SpaceId): GroupTab => ({
     ...groupLabelSchema.parse(group),
+    ...(spaceId === 'normal' && group.icon ? { icon: group.icon } : {}),
     spaceId,
     encrypted: spaceId === 'private' && encrypted,
     hidden: group.hidden ?? spaceId === 'private',

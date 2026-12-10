@@ -4,26 +4,38 @@
   "close": "Close",
   "categories": "Settings categories",
   "tabs": {
+    "appearance": "Look",
+    "layout": "Layout",
     "general": "General",
-    "icons": "Icons & layout",
-    "wallpaper": "Theme & wallpaper",
-    "home": "Home widgets",
-    "groups": "Groups",
-    "sync": "Sync & backup"
+    "data": "Data"
+  },
+  "tabDescriptions": {
+    "appearance": "Theme, wallpaper & overlay",
+    "layout": "Icon grid & home elements",
+    "general": "Language, links & search",
+    "data": "WebDAV sync, import & backup"
   },
   "sidebarModes": {
     "always": "Visible",
     "auto": "Auto-hide",
     "hidden": "Hidden"
   },
+  "sidebarPosition": "Group bar position",
+  "sidebarPositions": {
+    "left": "Left",
+    "center": "Center",
+    "right": "Right"
+  },
   "sections": {
     "groups": "Group list",
     "layout": "Grid Layout",
     "wallpaper": "Wallpaper & Background",
-    "clock": "Clock, Date & Greeting",
+    "clock": "Home Elements",
     "connection": "Sync Connection",
-    "iconAppearance": "Icon Appearance",
-    "search": "Search Bar"
+    "iconAppearance": "Icons & Grid",
+    "search": "Search",
+    "preferences": "Preferences",
+    "dataManagement": "Import & Backup"
   },
   "saving": "Saving…",
   "saved": "Saved",
@@ -36,6 +48,11 @@
   "discard": "Discard changes",
   "keepEditing": "Keep editing",
   "iconSize": "Icon size",
+  "iconRadiusPresets": {
+    "square": "Square",
+    "rounded": "Rounded",
+    "circle": "Circle"
+  },
   "engineNameLength": "Use at most 80 characters for the name.",
   "bookmarkPreview": "Sites to import",
   "remainingBookmarks_one": "{{count}} more site",
@@ -82,7 +99,7 @@
     "dark": "Dark"
   },
   "backgrounds": {
-    "gradient": "Gradient",
+    "gradient": "Color",
     "bing": "Daily image",
     "unsplash": "Featured photo",
     "custom": "Custom",

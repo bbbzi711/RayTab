@@ -1,12 +1,33 @@
 import { NavigationMenuItems, type NavigationAction } from './NavigationMenu';
 import { useSortable } from '@dnd-kit/sortable';
 import { useDroppable } from '@dnd-kit/core';
-import { Check, Folder as FolderIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Folder as FolderIcon } from 'lucide-react';
+import { useState, useRef, type ReactElement } from 'react';
+import { TooltipRoot, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { Site, Folder } from '@/storage/model';
 import { SiteIcon } from '@/features/navigation/SiteIcon';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
+
+function CardLabel({ title, children }: { title: string; children: ReactElement }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <TooltipRoot
+      delayDuration={300}
+      open={open}
+      onOpenChange={(next) => {
+        const label = trigger.current?.querySelector('.truncate');
+        setOpen(Boolean(next && label && label.scrollWidth > label.clientWidth));
+      }}
+    >
+      <TooltipTrigger asChild ref={trigger}>
+        {children}
+      </TooltipTrigger>
+      <TooltipContent className="max-w-[min(280px,calc(100vw-16px))]">{title}</TooltipContent>
+    </TooltipRoot>
+  );
+}
 
 type DragPresentation = Partial<
   Pick<
@@ -23,16 +44,14 @@ type DragPresentation = Partial<
 
 export type CardBaseProps = {
   showTitle: boolean;
-  manageMode: boolean;
   disabledDrag?: boolean;
-  selected?: boolean;
-  onToggleSelection?: () => void;
   menuActions?: NavigationAction[];
 };
 
 export type SiteCardProps = CardBaseProps & {
   site: Site;
   openInNewTab: boolean;
+  mergeTarget?: boolean;
 };
 
 export type FolderCardProps = CardBaseProps & {
@@ -44,35 +63,34 @@ export type FolderCardProps = CardBaseProps & {
 export function SiteTitle({ title }: { title: string }) {
   return (
     <span className="w-full mt-1.5 px-0.5 overflow-hidden">
-      <span
-        className="block text-xs font-medium truncate leading-tight text-shadow-[0_1px_3px_rgb(0_0_0/0.35)]"
-        title={title}
-      >
+      <span className="block text-xs font-medium truncate leading-4 [text-shadow:var(--home-title-shadow,none)]">
         {title}
       </span>
     </span>
   );
 }
 
-function SelectableIcon({ children, selected }: { children: ReactNode; selected: boolean }) {
+function SiteCenterTarget({ siteId }: { siteId: string }) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: `site-center:${siteId}`,
+    data: { target: { type: 'site-center', siteId } },
+  });
   return (
-    <span className="relative flex max-w-full">
-      {children}
-      <span className="site-card-selection absolute -end-1 -top-1" aria-hidden="true">
-        {selected && <Check size={12} />}
-      </span>
-    </span>
+    <span
+      ref={setNodeRef}
+      data-merge-over={isOver || undefined}
+      className="pointer-events-none absolute inset-[28%]"
+      aria-hidden="true"
+    />
   );
 }
 
 function SiteCardView({
   site,
+  mergeTarget,
   openInNewTab,
   showTitle,
-  manageMode,
-  selected = false,
   isDragging = false,
-  onToggleSelection,
   setNodeRef,
   setActivatorNodeRef,
   attributes,
@@ -93,23 +111,8 @@ function SiteCardView({
         transition,
       }}
     >
-      {manageMode ? (
-        <button
-          type="button"
-          className="site-card-main"
-          aria-label={site.title}
-          aria-pressed={selected}
-          onClick={(e) => {
-            e.preventDefault();
-            onToggleSelection?.();
-          }}
-        >
-          <SelectableIcon selected={selected}>
-            <SiteIcon site={site} />
-          </SelectableIcon>
-          {showTitle && <SiteTitle title={site.title} />}
-        </button>
-      ) : (
+      {mergeTarget && <SiteCenterTarget siteId={site.id} />}
+      <CardLabel title={site.title}>
         <a
           {...attributes}
           role={undefined}
@@ -124,11 +127,11 @@ function SiteCardView({
           <SiteIcon site={site} interactive />
           {showTitle && <SiteTitle title={site.title} />}
         </a>
-      )}
+      </CardLabel>
     </article>
   );
 
-  if (manageMode || !menuActions) {
+  if (!menuActions) {
     return cardNode;
   }
 
@@ -143,7 +146,7 @@ function SiteCardView({
 }
 
 export function SiteCard(props: SiteCardProps) {
-  const { manageMode, disabledDrag, site } = props;
+  const { disabledDrag, site } = props;
   const {
     attributes,
     listeners,
@@ -155,7 +158,7 @@ export function SiteCard(props: SiteCardProps) {
   } = useSortable({
     id: `site:${site.id}`,
     data: { type: 'site', site },
-    disabled: manageMode || disabledDrag,
+    disabled: disabledDrag,
   });
 
   return (
@@ -164,8 +167,8 @@ export function SiteCard(props: SiteCardProps) {
       isDragging={isDragging}
       setNodeRef={setNodeRef}
       setActivatorNodeRef={setActivatorNodeRef}
-      attributes={!manageMode && !disabledDrag ? attributes : undefined}
-      listeners={!manageMode && !disabledDrag ? listeners : undefined}
+      attributes={!disabledDrag ? attributes : undefined}
+      listeners={!disabledDrag ? listeners : undefined}
       transform={transform}
       transition={transition}
     />
@@ -176,28 +179,13 @@ export function FolderPreview({ sites }: { sites: Site[] }) {
   return (
     <span className="folder-preview relative flex items-center justify-center pointer-events-none">
       <span
-        className="folder-icon-frame absolute inset-0 flex flex-wrap content-start justify-center gap-[6%] p-[6%] overflow-hidden"
-        style={{ borderRadius: 'var(--site-icon-radius, 24%)' }}
+        className="folder-icon-frame absolute inset-0 grid place-content-center overflow-hidden rounded-[inherit]"
+        data-count={Math.min(sites.length, 4)}
       >
         {sites.length === 0 ? (
-          <span className="w-full h-full flex items-center justify-center">
-            <FolderIcon size="50%" strokeWidth={1.5} />
-          </span>
+          <FolderIcon className="size-full fill-current/20" strokeWidth={1.7} />
         ) : (
-          sites.slice(0, 4).map((site) => (
-            <span
-              key={site.id}
-              className="relative w-[44%] aspect-square overflow-hidden"
-              style={{ borderRadius: 'var(--site-icon-radius, 24%)' }}
-            >
-              <span
-                className="absolute inset-0 origin-top-left flex items-center justify-center"
-                style={{ width: '227%', height: '227%', transform: 'scale(0.44)' }}
-              >
-                <SiteIcon site={site} interactive={false} />
-              </span>
-            </span>
-          ))
+          sites.slice(0, 4).map((site) => <SiteIcon key={site.id} site={site} size="mini" />)
         )}
       </span>
     </span>
@@ -208,11 +196,8 @@ function FolderCardView({
   folder,
   previewSites,
   showTitle,
-  manageMode,
-  selected = false,
   isDragging = false,
   isCenterOver = false,
-  onToggleSelection,
   onClick,
   setNodeRef,
   setActivatorNodeRef,
@@ -236,14 +221,16 @@ function FolderCardView({
       className={cn(
         'site-card group relative',
         isDragging && 'opacity-0',
-        isCenterOver && !isDragging && '[&_.folder-preview]:scale-110',
+        isCenterOver &&
+          !isDragging &&
+          '[&_.folder-preview]:ring-2 [&_.folder-preview]:ring-current',
       )}
       style={{
         transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
         transition,
       }}
     >
-      {!manageMode && !isDragging && (
+      {!isDragging && (
         <div
           ref={setCenterDropRef}
           className="absolute inset-[25%] z-10 rounded-xl pointer-events-none"
@@ -251,36 +238,24 @@ function FolderCardView({
         />
       )}
 
-      <button
-        {...attributes}
-        role={undefined}
-        ref={setActivatorNodeRef}
-        type="button"
-        aria-label={folder.name}
-        aria-pressed={manageMode ? selected : undefined}
-        className="site-card-main"
-        onClick={(e) => {
-          if (manageMode) {
-            e.preventDefault();
-            onToggleSelection?.();
-            return;
-          }
-          onClick?.(e);
-        }}
-      >
-        {manageMode ? (
-          <SelectableIcon selected={selected}>
-            <FolderPreview sites={previewSites} />
-          </SelectableIcon>
-        ) : (
+      <CardLabel title={folder.name}>
+        <button
+          {...attributes}
+          role={undefined}
+          ref={setActivatorNodeRef}
+          type="button"
+          aria-label={folder.name}
+          className="site-card-main"
+          onClick={onClick}
+        >
           <FolderPreview sites={previewSites} />
-        )}
-        {showTitle && <SiteTitle title={folder.name} />}
-      </button>
+          {showTitle && <SiteTitle title={folder.name} />}
+        </button>
+      </CardLabel>
     </article>
   );
 
-  if (manageMode || !menuActions) {
+  if (!menuActions) {
     return cardNode;
   }
 
@@ -295,7 +270,7 @@ function FolderCardView({
 }
 
 export function FolderCard(props: FolderCardProps) {
-  const { manageMode, disabledDrag, folder } = props;
+  const { disabledDrag, folder } = props;
   const {
     attributes,
     listeners,
@@ -307,13 +282,13 @@ export function FolderCard(props: FolderCardProps) {
   } = useSortable({
     id: `folder:${folder.id}`,
     data: { type: 'folder', folder },
-    disabled: manageMode || disabledDrag,
+    disabled: disabledDrag,
   });
 
   const { setNodeRef: setCenterDropRef, isOver: isCenterOver } = useDroppable({
     id: `folder-center:${folder.id}`,
     data: { type: 'folder-center', folderId: folder.id },
-    disabled: manageMode || disabledDrag,
+    disabled: disabledDrag,
   });
 
   return (
@@ -324,8 +299,8 @@ export function FolderCard(props: FolderCardProps) {
       setNodeRef={setSortableRef}
       setActivatorNodeRef={setActivatorNodeRef}
       setCenterDropRef={setCenterDropRef}
-      attributes={!manageMode && !disabledDrag ? attributes : undefined}
-      listeners={!manageMode && !disabledDrag ? listeners : undefined}
+      attributes={!disabledDrag ? attributes : undefined}
+      listeners={!disabledDrag ? listeners : undefined}
       transform={transform}
       transition={transition}
     />

@@ -34,11 +34,23 @@ const recordMeta = {
   changeId: idSchema,
 };
 
+export const groupIconSchema = z.enum([
+  'auto',
+  'work',
+  'code',
+  'read',
+  'design',
+  'media',
+  'bookmark',
+]);
+export type GroupIconName = z.infer<typeof groupIconSchema>;
+
 export const groupSchema = z.object({
   ...recordMeta,
   name: titleSchema,
   order: z.number().int().nonnegative(),
   hidden: z.boolean().optional(),
+  icon: groupIconSchema.optional(),
   manualIconFetchOnly: z.literal(true).optional(),
 });
 export const groupLabelSchema = groupSchema.pick({
@@ -123,6 +135,7 @@ export const spaceSettingsSchema = z.object({
   iconSpacing: z.number().int().min(8).max(48),
   iconRadius: z.number().min(0).max(50),
   sidebarMode: z.enum(['always', 'auto', 'hidden']).default('always'),
+  sidebarPosition: z.enum(['left', 'center', 'right']).default('left'),
   background: z.enum(['gradient', 'bing', 'unsplash', 'custom', 'color']),
   gradient: z.string().max(300),
   solidColor: colorSchema,
@@ -191,6 +204,7 @@ export const rayStateSchema = z
     privateSettingOverrides: spaceSettingsSchema.partial().extend({
       language: z.enum(['zh-CN', 'en']).optional(),
       sidebarMode: z.enum(['always', 'auto', 'hidden']).optional(),
+      sidebarPosition: z.enum(['left', 'center', 'right']).optional(),
     }),
     privateSecurity: z.object({ protected: z.boolean(), locked: z.boolean() }),
     encryptedGroupIndex: z
@@ -253,11 +267,13 @@ export const defaultSettings: SpaceSettings = {
   cardSize: 110,
   iconSizeRatio: 0.55,
   maxCardsPerRow: 8,
-  iconSpacing: 20,
+  iconSpacing: 12,
   iconRadius: 24,
   sidebarMode: 'always',
+  sidebarPosition: 'left',
   background: 'custom',
-  gradient: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #312e81 100%)',
+  gradient:
+    'radial-gradient(ellipse at 20% 18%,rgba(99,102,241,.38),transparent 58%),radial-gradient(ellipse at 82% 82%,rgba(236,72,153,.24),transparent 56%),linear-gradient(155deg,#0b1020 0%,#14172b 52%,#1d152a 100%)',
   solidColor: '#0b0f19',
   overlay: 0.1,
 };

@@ -50,11 +50,13 @@ export function Background({ settings, spaceId }: { settings: SpaceSettings; spa
     });
     // Focus also refreshes the daily wallpaper and retries a failed request or cache write.
     window.addEventListener('focus', render);
+    window.addEventListener('online', render);
     render();
     return () => {
       active = false;
       stopRetry();
       window.removeEventListener('focus', render);
+      window.removeEventListener('online', render);
     };
   }, [
     source,

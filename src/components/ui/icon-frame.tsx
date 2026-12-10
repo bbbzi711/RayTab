@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-type IconFrameSize = 'search' | 'site' | 'preview';
+type IconFrameSize = 'search' | 'site' | 'preview' | 'mini';
 
 export function IconFrame({
   children,

@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { pointerWithin, closestCenter, useDroppable, type CollisionDetection } from '@dnd-kit/core';
+import { useSortable } from '@dnd-kit/sortable';
+import { CSS, useCombinedRefs } from '@dnd-kit/utilities';
 import { FolderUp } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { GroupLabel, SpaceData } from '@/storage/model';
@@ -18,9 +20,20 @@ export function createNavigationCollision({
   return (args) => {
     const { pointerCoordinates, droppableContainers } = args;
 
+    if (String(args.active.id).startsWith('group-sort:')) {
+      const groups = droppableContainers.filter((item) =>
+        String(item.id).startsWith('group-sort:'),
+      );
+      return (pointerCoordinates ? pointerWithin : closestCenter)({
+        ...args,
+        droppableContainers: groups,
+      });
+    }
+
     const filtered = droppableContainers.filter((container) => {
       const id = String(container.id);
 
+      if (id.startsWith('group-sort:')) return false;
       if (activeDrag?.type === 'folder') {
         if (id === `folder-center:${activeDrag.id}`) return false;
         const site = space.sites.find((s) => s.id === id.replace('site:', ''));
@@ -52,28 +65,29 @@ export function createNavigationCollision({
 
     if (pointerCoordinates) {
       if (activeDrag?.type === 'site') {
-        const folderCenter = filtered.find((container) => {
+        const center = filtered.find((container) => {
           const id = String(container.id);
-          if (!id.startsWith('folder-center:')) return false;
-          const rect = args.droppableRects.get(`folder:${id.replace('folder-center:', '')}`);
+          const isSite = id.startsWith('site-center:');
+          if (!isSite && !id.startsWith('folder-center:')) return false;
+          const rect = args.droppableRects.get(id.replace('-center:', ':'));
           if (!rect) return false;
-          // Use the sortable slot, whose coordinates stay stable while its
-          // inner center node moves with the sorting animation.
+          const inset = isSite ? 0.28 : 0.25;
           return (
-            pointerCoordinates.x >= rect.left + rect.width * 0.25 &&
-            pointerCoordinates.x <= rect.left + rect.width * 0.75 &&
-            pointerCoordinates.y >= rect.top + rect.height * 0.25 &&
-            pointerCoordinates.y <= rect.top + rect.height * 0.75
+            pointerCoordinates.x >= rect.left + rect.width * inset &&
+            pointerCoordinates.x <= rect.right - rect.width * inset &&
+            pointerCoordinates.y >= rect.top + rect.height * inset &&
+            pointerCoordinates.y <= rect.bottom - rect.height * inset
           );
         });
-        if (folderCenter)
-          return [{ id: folderCenter.id, data: { droppableContainer: folderCenter, value: 0 } }];
+        if (center) return [{ id: center.id, data: { droppableContainer: center, value: 0 } }];
       }
 
       const collisions = pointerWithin({
         ...args,
         droppableContainers: filtered.filter(
-          (container) => !String(container.id).startsWith('folder-center:'),
+          (container) =>
+            !String(container.id).startsWith('folder-center:') &&
+            !String(container.id).startsWith('site-center:'),
         ),
       });
 
@@ -109,6 +123,9 @@ export function resolveDropTarget(
 ): NavigationDrop | undefined {
   if (overData?.target) {
     return overData.target as NavigationDrop;
+  }
+  if (overId.startsWith('site-center:')) {
+    return { type: 'site-center', siteId: overId.slice('site-center:'.length) };
   }
   if (overData?.type === 'folder-center' && typeof overData.folderId === 'string') {
     return { type: 'folder-center', folderId: overData.folderId };
@@ -169,8 +186,14 @@ export function DroppableGroupTab({
 }: {
   group: GroupLabel;
   className?: string;
-  children: React.ReactNode;
+  children: (
+    sortable: Pick<
+      ReturnType<typeof useSortable>,
+      'attributes' | 'listeners' | 'setActivatorNodeRef'
+    >,
+  ) => React.ReactNode;
 }) {
+  const sortable = useSortable({ id: `group-sort:${group.id}` });
   const { setNodeRef, isOver } = useDroppable({
     id: `container:group:${group.id}`,
     data: {
@@ -182,16 +205,21 @@ export function DroppableGroupTab({
     },
   });
 
+  const ref = useCombinedRefs(setNodeRef, sortable.setNodeRef);
   return (
     <div
-      ref={setNodeRef}
+      ref={ref}
+      style={{
+        transform: CSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
       className={cn(
         className,
-        'rounded-xl transition-transform',
-        isOver && 'scale-105 ring-2 ring-sky-400',
+        'rounded-[14px]',
+        isOver && 'bg-[var(--hud-pill-active)] ring-2 ring-[var(--hud-ink)]/70',
       )}
     >
-      {children}
+      {children(sortable)}
     </div>
   );
 }
@@ -216,14 +244,14 @@ export function FolderModalDropTargets({
   });
 
   return (
-    <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-black/5 dark:bg-white/5 border border-dashed border-sky-400/30">
+    <div className="mt-1 flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-[var(--preferences-accent)]/40 bg-[var(--glass-card-surface)] p-2.5">
       <div
         ref={setOutRef}
         className={cn(
-          'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border cursor-default',
+          'flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors cursor-default',
           isOutOver
-            ? 'bg-accent border-ring text-accent-foreground'
-            : 'bg-black/10 dark:bg-white/10 border-transparent text-foreground/80',
+            ? 'border-ring bg-accent text-accent-foreground'
+            : 'border-[var(--glass-card-border)] bg-[var(--glass-field-surface)] text-foreground/85',
         )}
       >
         <FolderUp size={14} />
@@ -254,10 +282,10 @@ function ModalGroupDropItem({ group }: { group: GroupLabel }) {
     <div
       ref={setNodeRef}
       className={cn(
-        'flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs transition-colors border cursor-default',
+        'flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs transition-colors cursor-default',
         isOver
-          ? 'bg-accent border-ring text-accent-foreground'
-          : 'bg-black/5 dark:bg-white/10 border-transparent text-foreground/70',
+          ? 'border-ring bg-accent text-accent-foreground'
+          : 'border-[var(--glass-card-border)] bg-[var(--glass-field-surface)] text-foreground/75',
       )}
     >
       <span>{group.name}</span>

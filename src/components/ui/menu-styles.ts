@@ -1,7 +1,7 @@
 import './menu.css';
 
 export const menuSurfaceClass =
-  'menu-surface z-50 min-w-44 max-w-[min(20rem,calc(100vw-16px))] overflow-x-hidden overflow-y-auto rounded-xl border border-[var(--surface-divider)] bg-[var(--surface-popover)] p-1.5 text-sm text-[color:var(--surface-text)] shadow-[var(--elevation-popover)] backdrop-blur-xl backdrop-saturate-[1.35] duration-(--motion-fast) ease-(--ease-standard) motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:fade-in-0';
+  'menu-surface z-50 min-w-44 max-w-[min(20rem,calc(100vw-16px))] overflow-x-hidden overflow-y-auto rounded-[14px] border border-[var(--glass-drawer-border)] bg-[var(--surface-popover)] p-1.5 text-sm text-[color:var(--surface-text)] shadow-[var(--elevation-popover)] backdrop-blur-2xl backdrop-saturate-150 duration-(--motion-fast) ease-(--ease-standard) motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:fade-in-0';
 
 export const menuItemClass =
   'menu-item relative flex min-h-9 cursor-pointer items-center gap-2 rounded-sm px-2.5 py-1.5 outline-none select-none transition-colors duration-(--motion-fast) ease-(--ease-standard) data-highlighted:bg-muted data-[state=open]:bg-muted data-disabled:pointer-events-none data-disabled:opacity-45 data-[inset=true]:pl-8 motion-reduce:transition-none [&>svg]:pointer-events-none [&>svg]:size-[var(--ui-icon-action)] [&>svg]:shrink-0';

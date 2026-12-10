@@ -18,8 +18,6 @@
     "organize": "Organize",
     "move": "Move",
     "rename": "Rename",
-    "dissolveThisFolder": "Dissolve this folder?",
-    "sitesInThisFolderWillMoveToTheCurrentGroupAndRemain": "Sites in this folder will move to the current group and remain available.",
     "dissolveFolder": "Dissolve folder",
     "moveEarlier": "Move earlier",
     "moveLater": "Move later",
@@ -56,7 +54,7 @@
     "addSite": "Add site",
     "settings": "Settings",
     "browserBookmarkAccessWasNotGranted": "Browser bookmark access was not granted",
-    "addAnother": "Add another",
+    "addAnother": "Save and add another",
     "name": "Name",
     "url": "URL",
     "autoFetch": "Auto fetch",
@@ -69,7 +67,6 @@
     "deleteSelectedSites": "Delete selected sites?",
     "done": "Done",
     "delete": "Delete",
-    "deleteThisSite": "Delete this site?",
     "discardUnsavedChanges": "Discard unsaved changes?",
     "cancel": "Cancel",
     "save": "Save",
@@ -122,6 +119,7 @@
     "protectedPrivateAutomaticSyncUnavailable": "Unlock encrypted groups to sync them manually. Automatic sync is available for unencrypted groups.",
     "browserSearchEngine": "Default",
     "browserSearchReloadRequired": "Open chrome://extensions, reload RayTab, then open a new tab to enable default search.",
-    "browserSearchUnavailable": "Browser default search is unavailable in this extension."
+    "browserSearchUnavailable": "Browser default search is unavailable in this extension.",
+    "continueAdding": "Add another"
   }
 }

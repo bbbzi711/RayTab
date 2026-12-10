@@ -1,13 +1,22 @@
+import { releaseWallpaperSample, sampleWallpaper } from './regional-ink';
 import { openRayDatabase, type WallpaperCache } from '@/storage/connection';
 import type { WallpaperDisplay } from './wallpaper-source';
-import { bingDailyUrl } from './wallpapers';
+import { resolveHomeTextColors } from './text-colors';
+import { DEFAULT_WALLPAPER_URL, gradientPresets, bingDailyUrl } from './wallpapers';
 
 let scope = 'normal';
 let generation = 0;
 let requestedSource: string | undefined;
 let requestedVersion: string | undefined;
 let loaded:
-  { source: string; resourceVersion: string; url: string; cache: WallpaperCache } | undefined;
+  | {
+      source: string;
+      resourceVersion: string;
+      url: string;
+      cache: WallpaperCache;
+      image: HTMLImageElement;
+    }
+  | undefined;
 let pending: AbortController | undefined;
 let pendingTask: Promise<void> | undefined;
 let background: HTMLDivElement | undefined;
@@ -38,12 +47,27 @@ function layers() {
 function clearImage() {
   if (loaded) URL.revokeObjectURL(loaded.url);
   loaded = undefined;
+  releaseWallpaperSample();
   document.documentElement.style.removeProperty('--wallpaper-photo');
 }
 
-function setWallpaperColor(color: string) {
+let currentOverlay = 0;
+
+function setWallpaperColor(color: string, gradient?: string) {
   const style = document.documentElement.style;
   style.backgroundColor = color;
+  sampleWallpaper({ image: loaded?.image, color, gradient, overlay: currentOverlay });
+  const palette = resolveHomeTextColors({
+    background: gradient ? 'gradient' : 'color',
+    solidColor: color,
+    gradient,
+    overlay: currentOverlay,
+  });
+  for (const [role, ink] of Object.entries(palette)) style.setProperty(`--home-${role}-color`, ink);
+  style.setProperty(
+    '--home-title-shadow',
+    palette.cards === '#ffffff' ? '0 1px 3px rgb(0 0 0 / 0.35)' : 'none',
+  );
   style.setProperty('--wallpaper-color', color);
 }
 
@@ -191,13 +215,18 @@ async function renderWallpaper(
       ? (loaded?.cache.color ?? display.color)
       : display.color;
   const style = document.documentElement.style;
-  setWallpaperColor(color);
-  style.setProperty('--wallpaper-gradient', display.gradient ?? 'none');
+  currentOverlay = display.overlay;
+  const fallback =
+    !loaded && display.remoteUrl === DEFAULT_WALLPAPER_URL ? gradientPresets[0] : undefined;
+  const gradient = display.gradient ?? fallback;
+  setWallpaperColor(color, gradient);
+  style.setProperty('--wallpaper-gradient', gradient ?? 'none');
   style.setProperty('--wallpaper-shade', `rgba(0,0,0,${display.overlay})`);
   if (!display.resourceId && !display.remoteUrl) {
     generation++;
     pending?.abort();
     clearImage();
+    setWallpaperColor(color, gradient);
     requestedSource = undefined;
     return;
   }
@@ -229,6 +258,7 @@ async function renderWallpaper(
   requestedSource = display.source;
   requestedVersion = resourceVersion;
   let candidate: string | undefined;
+  let loadingDefaultPhoto = false;
   try {
     let cache = nextScope === 'normal' ? await localImage(display, localOnly) : undefined;
     if (
@@ -239,6 +269,7 @@ async function renderWallpaper(
     )
       cache = undefined;
     if (!cache && localOnly) return;
+    loadingDefaultPhoto = Boolean(fallback);
     if (!cache) {
       let blob: Blob | undefined;
       if (display.resourceId) {
@@ -263,8 +294,10 @@ async function renderWallpaper(
     const image = await decode(candidate, controller.signal);
     if (request !== generation || controller.signal.aborted) return;
     cache.color = averageColor(image, cache.color);
+    loadingDefaultPhoto = false;
     const previous = loaded;
     loaded = {
+      image,
       source: cache.source,
       resourceVersion,
       url: candidate,
@@ -272,6 +305,7 @@ async function renderWallpaper(
     };
     candidate = undefined;
     style.setProperty('--wallpaper-photo', `url("${loaded.url}")`);
+    style.setProperty('--wallpaper-gradient', 'none');
     setWallpaperColor(cache.color);
     // Uploaded wallpapers already live in resources: cache their color, never duplicate the image.
     if (previous) requestAnimationFrame(() => URL.revokeObjectURL(previous.url));
@@ -283,7 +317,7 @@ async function renderWallpaper(
       }
     }
   } catch (error) {
-    if (request === generation && !controller.signal.aborted) throw error;
+    if (request === generation && !controller.signal.aborted && !loadingDefaultPhoto) throw error;
   } finally {
     if (candidate) URL.revokeObjectURL(candidate);
     if (pending === controller) {

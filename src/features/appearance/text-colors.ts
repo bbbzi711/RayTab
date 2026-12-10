@@ -1,4 +1,4 @@
-import type { SpaceSettings } from '@/storage/model';
+type Backdrop = { solidColor: string; overlay: number; background: string; gradient?: string };
 
 export type HomeTextColors = Record<
   'clock' | 'date' | 'greeting' | 'search' | 'tabs' | 'cards',
@@ -23,14 +23,25 @@ const dark: HomeTextColors = {
   cards: '#0f172a',
 };
 
-export function resolveHomeTextColors(settings: SpaceSettings): HomeTextColors {
-  return estimatedBackgroundLuminance(settings) > 0.62 ? dark : light;
+export function resolveHomeTextColors(settings: Backdrop): HomeTextColors {
+  const luminance = estimatedBackgroundLuminance(settings);
+  if (luminance <= 0.18) return light;
+  if (luminance < 0.42)
+    return {
+      clock: '#000000',
+      date: '#000000',
+      greeting: '#000000',
+      search: '#000000',
+      tabs: '#000000',
+      cards: '#000000',
+    };
+  return dark;
 }
 
-function estimatedBackgroundLuminance(settings: SpaceSettings) {
-  if (settings.background === 'color') return hexLuminance(settings.solidColor, settings.overlay);
-  if (settings.background !== 'gradient') return 0;
-  const colors = settings.gradient.match(/#[0-9a-f]{6}/gi);
+function estimatedBackgroundLuminance(settings: Backdrop) {
+  if (settings.background !== 'gradient')
+    return hexLuminance(settings.solidColor, settings.overlay);
+  const colors = settings.gradient?.match(/#[0-9a-f]{6}/gi);
   if (!colors?.length) return 0;
   return (
     colors.reduce((sum, color) => sum + hexLuminance(color, settings.overlay), 0) / colors.length
