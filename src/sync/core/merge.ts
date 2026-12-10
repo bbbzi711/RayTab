@@ -1,4 +1,4 @@
-import { resourceSchema } from '@/features/backup/group-codec';
+import { resourceSchema } from '@/features/backup/backup';
 import { AppError } from '@/lib/errors';
 import {
   folderSchema,
@@ -9,7 +9,6 @@ import {
   type RayState,
   type Site,
   type SpaceData,
-  type SpaceId,
   type SpaceSettings,
 } from '@/storage/model';
 import { applyCommand } from '@/storage/operations';
@@ -23,7 +22,6 @@ export const syncConflictSchema = z.object({
   field: z.string().min(1),
   local: z.unknown(),
   remote: z.unknown(),
-  choice: z.enum(['local', 'remote']).optional(),
   applied: z.literal('remote').optional(),
   assets: z.array(resourceSchema).optional(),
 });
@@ -92,14 +90,7 @@ function mergeSiteAdditions(
       .map((site) => replacements.get(site.id) ?? site);
 }
 
-type ChooseConflict = (conflict: SyncConflict) => 'local' | 'remote' | undefined;
-
-export function mergeSpaceData(
-  base: SpaceData | undefined,
-  local: SpaceData,
-  remote: SpaceData,
-  choose?: ChooseConflict,
-) {
+export function mergeSpaceData(base: SpaceData | undefined, local: SpaceData, remote: SpaceData) {
   const conflicts: SyncConflict[] = [];
   const deleted = mergeTombstones(base, local, remote);
   const deletedKeys = new Set(deleted.map((item) => `${item.entity}:${item.id}`));
@@ -109,7 +100,6 @@ export function mergeSpaceData(
     local.groups,
     remote.groups,
     conflicts,
-    choose,
   ).filter((item) => !deletedKeys.has(`group:${item.id}`));
   const folders = mergeRecords(
     'folder',
@@ -117,7 +107,6 @@ export function mergeSpaceData(
     local.folders,
     remote.folders,
     conflicts,
-    choose,
   ).filter((item) => !deletedKeys.has(`folder:${item.id}`));
   const sites = mergeRecords(
     'site',
@@ -125,7 +114,6 @@ export function mergeSpaceData(
     local.sites,
     remote.sites,
     conflicts,
-    choose,
   ).filter((item) => !deletedKeys.has(`site:${item.id}`));
   const data = { groups, folders, sites, tombstones: deleted };
   mergeSiteAdditions(data, base, local, remote);
@@ -143,7 +131,6 @@ export function reconcileMergeConflicts(data: SpaceData, conflicts: SyncConflict
     .filter(
       (conflict) =>
         conflict.id === 'settings' ||
-        conflict.id === 'private-space' ||
         (!deletedKeys.has(`${conflict.entity}:${conflict.id}`) &&
           existing[conflict.entity].has(conflict.id)),
     )
@@ -189,25 +176,12 @@ function locationOf(conflict: SyncConflict, value: unknown): MergeLocation {
   return (conflict.entity === 'site' ? siteLocation : folderLocation).parse(value);
 }
 
-function chooseVersion(
-  conflict: SyncConflict,
-  conflicts: SyncConflict[],
-  choose?: ChooseConflict,
-): 'local' | 'remote' {
-  const selected = choose?.(conflict);
-  if (selected) return selected;
-  if (!choose) conflict.applied = 'remote';
-  conflicts.push(conflict);
-  return conflict.applied ?? 'local';
-}
-
 function mergeRecords<T extends { id: string }>(
   entity: SyncConflict['entity'],
   base: T[],
   local: T[],
   remote: T[],
   conflicts: SyncConflict[],
-  choose?: ChooseConflict,
 ): T[] {
   const baseMap = new Map(base.map((item) => [item.id, item]));
   const localMap = new Map(local.map((item) => [item.id, item]));
@@ -230,7 +204,8 @@ function mergeRecords<T extends { id: string }>(
       if (same(left, right)) result.push(left);
       else {
         const conflict = createSyncConflict({ entity, id, field: '*', local: left, remote: right });
-        result.push(chooseVersion(conflict, conflicts, choose) === 'remote' ? right : left);
+        conflicts.push({ ...conflict, applied: 'remote' });
+        result.push(right);
       }
       continue;
     }
@@ -283,8 +258,8 @@ function mergeRecords<T extends { id: string }>(
           local: localValue ?? null,
           remote: remoteValue ?? null,
         });
-        const choice = chooseVersion(conflict, conflicts, choose);
-        selected = choice === 'remote' ? remoteValue : localValue;
+        conflicts.push({ ...conflict, applied: 'remote' });
+        selected = remoteValue;
       }
       if (key === 'location') Object.assign(merged, selected);
       else merged[key] = selected;
@@ -375,15 +350,10 @@ export function mergeSettings(
   return { settings, conflicts };
 }
 
-function restoreLocation(
-  state: RayState,
-  spaceId: SpaceId,
-  conflict: SyncConflict,
-  value: unknown,
-) {
-  const space = state.spaces[spaceId];
+function restoreLocation(state: RayState, conflict: SyncConflict, value: unknown) {
+  const space = state.data;
   const { data, locations } = reconcileMergedContainers(space, [locationOf(conflict, value)]);
-  state.spaces[spaceId] = data;
+  state.data = data;
   const [destination] = locations;
   const folderId = destination.folderId ?? null;
   const candidates = [
@@ -397,7 +367,7 @@ function restoreLocation(
     .filter((item) => item.id !== conflict.id)
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   const beforeId = candidates.find((item) => item.order >= destination.order)?.id;
-  const position = { spaceId, id: conflict.id, groupId: destination.groupId, beforeId };
+  const position = { id: conflict.id, groupId: destination.groupId, beforeId };
   applyCommand(
     state,
     conflict.entity === 'site'
@@ -406,34 +376,25 @@ function restoreLocation(
   );
 }
 
-export function applyConflictValue(
-  state: RayState,
-  spaceId: SpaceId,
-  conflict: SyncConflict,
-  value: unknown,
-) {
+export function applyConflictValue(state: RayState, conflict: SyncConflict, value: unknown) {
   if (conflict.id === 'settings') {
-    if (spaceId === 'normal' && conflict.field === '*')
-      state.normalSettings = spaceSettingsSchema.parse(value);
+    if (conflict.field === '*') state.settings = spaceSettingsSchema.parse(value);
     else
       applyCommand(state, {
         type: 'settings',
-        spaceId,
         patch: settingsPatch(conflict.field, value),
       });
     return;
   }
   const collection = { site: 'sites', folder: 'folders', group: 'groups' } as const;
   const findRecord = () => {
-    const record = state.spaces[spaceId][collection[conflict.entity]].find(
-      (item) => item.id === conflict.id,
-    );
+    const record = state.data[collection[conflict.entity]].find((item) => item.id === conflict.id);
     if (!record) throw new AppError('messages.theConflictingItemNoLongerExists');
     return record;
   };
   findRecord();
   if (conflict.field === 'location') {
-    restoreLocation(state, spaceId, conflict, value);
+    restoreLocation(state, conflict, value);
     return;
   }
   const schema = { site: siteSchema, folder: folderSchema, group: groupSchema }[conflict.entity];
@@ -444,7 +405,7 @@ export function applyConflictValue(
       conflict.entity !== 'group' &&
       (!applied || !same(locationOf(conflict, applied), locationOf(conflict, selected)))
     )
-      restoreLocation(state, spaceId, conflict, selected);
+      restoreLocation(state, conflict, selected);
     const record = findRecord();
     for (const key of schema.keyof().options) {
       if (['id', 'updatedAt', 'changeId'].includes(key)) continue;

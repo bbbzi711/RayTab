@@ -19,36 +19,20 @@
       "missingResource": "备份需要的资源 {{id}} 不存在"
     },
     "sync": {
-      "privateConflictRequiresChoice": "加密分组存在同步冲突，请选择要保留的版本。",
       "conflictChanged": "冲突已变化，请刷新后重试",
       "confirmDiscardLegacyConflicts": "旧连接还有待处理的冲突。请先选择要保留的版本，或重新保存并确认放弃。",
       "invalidRemoteResponse": "同步服务返回的数据格式无效，请检查服务响应后重试。",
       "invalidConflict": "无法识别当前冲突数据，原数据未改变",
-      "connectionSaveRollbackFailed": "同步配置保存失败，且未能恢复原会话密码。请重新保存连接配置后再同步。",
       "unauthorized": "WebDAV 认证失败（HTTP {{status}}，{{method}}）。请核对用户名和密码。如果服务商要求应用密码，请使用应用密码。",
       "forbidden": "服务器禁止此操作（HTTP {{status}}，{{method}}）。请检查目标文件或文件夹权限、应用授权及服务限制。",
       "webdavUrlRequired": "WebDAV 服务器地址无效。请编辑连接并粘贴云盘提供的 HTTPS 地址；坚果云请使用 https://dav.jianguoyun.com/dav/。",
       "httpsRequired": "同步仅支持 HTTPS 地址，请编辑连接后重试。",
       "redirectBlocked": "同步服务要求跳转，已停止请求以保护凭据和备份。请编辑连接，填写服务提供的最终 HTTPS 地址。",
-      "protectedGroupConflict": "加密分组有同步冲突，请选择要保留的版本。",
-      "resolveBeforeProtecting": "请先到「设置 → 偏好数据」处理这些内容的本机副本或待处理冲突，再开启加密。"
+      "strongETagRequired": "WebDAV 服务器需要提供强 ETag，才能安全更新已有备份。"
     },
     "remoteStatus": "远端服务返回 {{status}}",
     "missingBackupResource": "备份需要的资源 {{id}} 不存在",
     "invalidInput": "输入格式不正确，请检查后重试"
-  },
-  "onboarding": {
-    "welcome": "欢迎使用 RayTab",
-    "title": "从常用网站开始，整理你的浏览入口",
-    "description": "先把每天会打开的网站放进来。布局、外观和同步方式都可以稍后在设置中调整。",
-    "action": "进入首页",
-    "quickTitle": "快速抵达",
-    "quickDescription": "集中管理网站、分组和文件夹，搜索也随手可用。",
-    "organizeTitle": "按你的方式整理",
-    "organizeDescription": "用分组和文件夹梳理内容，拖动网站完成排序。",
-    "privacyTitle": "数据由你掌控",
-    "privacyDescription": "数据默认保存在本机，可按需加密分组或开启同步。",
-    "saving": "保存中…"
   },
   "clock": {
     "label": "时钟",
@@ -70,10 +54,5 @@
     "iconFetchFailed": "未能获取网站图标。你可以重试，或以文字占位图标添加。",
     "addWithoutIcon": "以文字占位图标添加",
     "fetchingIcon": "正在获取图标…"
-  },
-  "counts": {
-    "sites": "{{count}} 个网站",
-    "folders": "{{count}} 个文件夹",
-    "selected": "已选择 {{count}} 项"
   }
 }

@@ -46,7 +46,7 @@ export async function restoreStartupWallpaper() {
   const display = applyStartupMeta();
   if (!display) return;
   try {
-    await displayWallpaper(display, 'normal', true);
+    await displayWallpaper(display, true);
   } catch {
     // Saved app settings will retry the actual image and report a load failure.
   }

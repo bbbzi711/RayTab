@@ -1,4 +1,4 @@
-import type { SpaceData, SpaceId } from '@/storage/model';
+import type { SpaceData } from '@/storage/model';
 import type { Command } from '@/storage/operations';
 
 export type NavigationDrag = { type: 'site' | 'folder'; id: string };
@@ -13,7 +13,6 @@ const byOrder = (a: { order: number; id: string }, b: { order: number; id: strin
 
 export function navigationDropCommand(
   space: SpaceData,
-  spaceId: SpaceId,
   drag: NavigationDrag,
   drop: NavigationDrop,
   newFolder?: { folderId: string; name: string },
@@ -37,7 +36,6 @@ export function navigationDropCommand(
       return;
     return {
       type: 'create-folder-from-sites',
-      spaceId,
       ...newFolder,
       draggedSiteId: moving.id,
       targetSiteId: target.id,
@@ -82,9 +80,9 @@ export function navigationDropCommand(
     return;
   if (drag.type === 'folder') {
     if (folderId !== null) return;
-    return { type: 'move-folder', spaceId, id: moving.id, groupId, beforeId };
+    return { type: 'move-folder', id: moving.id, groupId, beforeId };
   }
-  return { type: 'move-site', spaceId, id: moving.id, groupId, folderId, beforeId };
+  return { type: 'move-site', id: moving.id, groupId, folderId, beforeId };
 }
 
 /** A downward drop goes after the hovered group, matching the sortable preview. */

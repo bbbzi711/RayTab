@@ -5,7 +5,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS, useCombinedRefs } from '@dnd-kit/utilities';
 import { FolderUp } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { GroupLabel, SpaceData } from '@/storage/model';
+import type { Group, SpaceData } from '@/storage/model';
 import type { NavigationDrag, NavigationDrop } from './navigation-drop';
 
 export function createNavigationCollision({
@@ -184,7 +184,7 @@ export function DroppableGroupTab({
   className,
   children,
 }: {
-  group: GroupLabel;
+  group: Group;
   className?: string;
   children: (
     sortable: Pick<
@@ -229,7 +229,7 @@ export function FolderModalDropTargets({
   groups,
 }: {
   activeGroupId: string;
-  groups: GroupLabel[];
+  groups: Group[];
 }) {
   const { t } = useTranslation();
   const { setNodeRef: setOutRef, isOver: isOutOver } = useDroppable({
@@ -266,7 +266,7 @@ export function FolderModalDropTargets({
   );
 }
 
-function ModalGroupDropItem({ group }: { group: GroupLabel }) {
+function ModalGroupDropItem({ group }: { group: Group }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `container:modal:group:${group.id}`,
     data: {

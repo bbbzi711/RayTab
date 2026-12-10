@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { toast } from 'sonner';
 import { ArrowRight, ChevronDown, Settings2, X } from 'lucide-react';
 import { selectEffectiveSettings, useRayTabStore } from '@/storage/store';
-import { BROWSER_SEARCH_ENGINE, browserSearchEnabled, type SpaceId } from '@/storage/model';
+import { BROWSER_SEARCH_ENGINE, browserSearchEnabled } from '@/storage/model';
 import { AppError, errorMessage } from '@/lib/errors';
 import { getSearchEngineIcon } from '@/features/navigation/brandIcons';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -24,15 +24,9 @@ import {
 const searchActionClass =
   'rounded-full bg-transparent text-[color:var(--search-text)] opacity-78 hover:bg-transparent hover:opacity-100 hover:text-[color:var(--search-text)] focus-visible:opacity-100 data-[state=open]:bg-transparent data-[state=open]:opacity-100';
 
-export function SearchBar({
-  spaceId,
-  onManageEngines,
-}: {
-  spaceId: SpaceId;
-  onManageEngines?: () => void;
-}) {
+export function SearchBar({ onManageEngines }: { onManageEngines?: () => void }) {
   const { t } = useTranslation();
-  const settings = useRayTabStore(useShallow((store) => selectEffectiveSettings(store, spaceId)))!;
+  const settings = useRayTabStore(useShallow(selectEffectiveSettings))!;
   const dispatch = useRayTabStore((store) => store.dispatch);
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -131,8 +125,8 @@ export function SearchBar({
           <DropdownMenuRadioGroup
             value={settings.searchEngine}
             onValueChange={(value) => {
-              void dispatch({ type: 'settings', spaceId, patch: { searchEngine: value } }).catch(
-                (reason) => toast.error(errorMessage(reason)),
+              void dispatch({ type: 'settings', patch: { searchEngine: value } }).catch((reason) =>
+                toast.error(errorMessage(reason)),
               );
             }}
           >

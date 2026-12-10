@@ -1,9 +1,6 @@
 import { AppError } from '@/lib/errors';
 import { z } from '@/lib/zod';
 
-export const spaceIdSchema = z.enum(['normal', 'private']);
-export type SpaceId = z.infer<typeof spaceIdSchema>;
-
 const idSchema = z.string().min(1).max(100);
 const titleSchema = z.string().trim().min(1).max(80);
 const colorSchema = z.string().regex(/^#[0-9a-f]{6}$/i);
@@ -49,15 +46,7 @@ export const groupSchema = z.object({
   ...recordMeta,
   name: titleSchema,
   order: z.number().int().nonnegative(),
-  hidden: z.boolean().optional(),
   icon: groupIconSchema.optional(),
-  manualIconFetchOnly: z.literal(true).optional(),
-});
-export const groupLabelSchema = groupSchema.pick({
-  id: true,
-  name: true,
-  order: true,
-  hidden: true,
 });
 export const folderSchema = z.object({
   ...recordMeta,
@@ -151,93 +140,60 @@ export const catalogLimits = {
   sites: 20000,
   tombstones: 40000,
 } as const;
-export const catalogUsageSchema = z.object({
-  groups: z.number().int().nonnegative(),
-  folders: z.number().int().nonnegative(),
-  sites: z.number().int().nonnegative(),
-  tombstones: z.number().int().nonnegative(),
-});
-const spaceDataBaseSchema = z.object({
-  // A legacy in-memory view can also contain one empty navigation placeholder.
-  groups: z.array(groupSchema).max(catalogLimits.groups + 1),
-  folders: z.array(folderSchema).max(catalogLimits.folders),
-  sites: z.array(siteSchema).max(catalogLimits.sites),
-  tombstones: z.array(tombstoneSchema).max(catalogLimits.tombstones),
-});
-export const spaceDataSchema = spaceDataBaseSchema.superRefine((space, ctx) => {
-  const groupIds = new Set(space.groups.map((item) => item.id));
-  const folderIds = new Set(space.folders.map((item) => item.id));
-  const siteIds = new Set(space.sites.map((item) => item.id));
-  const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
-  if (!space.groups.length) issue('errors.model.groupRequired');
-  if (groupIds.size !== space.groups.length) issue('errors.model.duplicateGroupId');
-  if (folderIds.size !== space.folders.length) issue('errors.model.duplicateFolderId');
-  if (siteIds.size !== space.sites.length) issue('errors.model.duplicateSiteId');
-  if (space.sites.some((item) => folderIds.has(item.id)))
-    issue('errors.model.duplicateNavigationId');
-  for (const folder of space.folders)
-    if (!groupIds.has(folder.groupId)) issue('errors.model.missingFolderGroup');
-  for (const site of space.sites) {
-    if (!groupIds.has(site.groupId)) issue('errors.model.missingSiteGroup');
-    if (
-      site.folderId !== null &&
-      !space.folders.some(
-        (folder) => folder.id === site.folderId && folder.groupId === site.groupId,
-      )
-    )
-      issue('errors.model.missingSiteFolder');
-  }
-});
+export const spaceDataSchema = z
+  .object({
+    // Older snapshots can contain an empty navigation placeholder alongside real groups.
+    groups: z.array(groupSchema).max(catalogLimits.groups + 1),
+    folders: z.array(folderSchema).max(catalogLimits.folders),
+    sites: z.array(siteSchema).max(catalogLimits.sites),
+    tombstones: z.array(tombstoneSchema).max(catalogLimits.tombstones),
+  })
+  .superRefine((space, ctx) => {
+    const groupIds = new Set(space.groups.map((item) => item.id));
+    const folderGroups = new Map(space.folders.map((folder) => [folder.id, folder.groupId]));
+    const siteIds = new Set(space.sites.map((item) => item.id));
+    const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
+    if (groupIds.size > catalogLimits.groups && !groupIds.has(emptyGroup.id))
+      issue('errors.invalidInput');
+    if (!space.groups.length) issue('errors.model.groupRequired');
+    if (groupIds.size !== space.groups.length) issue('errors.model.duplicateGroupId');
+    if (folderGroups.size !== space.folders.length) issue('errors.model.duplicateFolderId');
+    if (siteIds.size !== space.sites.length) issue('errors.model.duplicateSiteId');
+    if (space.sites.some((item) => folderGroups.has(item.id)))
+      issue('errors.model.duplicateNavigationId');
+    for (const folder of space.folders)
+      if (!groupIds.has(folder.groupId)) issue('errors.model.missingFolderGroup');
+    for (const site of space.sites) {
+      if (!groupIds.has(site.groupId)) issue('errors.model.missingSiteGroup');
+      if (site.folderId !== null && folderGroups.get(site.folderId) !== site.groupId)
+        issue('errors.model.missingSiteFolder');
+    }
+  });
 export const localStateSchema = z.object({
-  activeSpace: spaceIdSchema,
-  activeGroup: z.record(spaceIdSchema, idSchema),
-  selectedFolder: z.record(spaceIdSchema, z.record(idSchema, idSchema.nullable())),
+  activeGroup: idSchema,
+  selectedFolder: z.record(idSchema, idSchema.nullable()),
   homeMode: z.enum(['focus', 'navigation']).default('navigation'),
-  onboardingComplete: z.boolean(),
 });
 export const rayStateSchema = z
   .object({
-    schemaVersion: z.literal(5),
+    schemaVersion: z.literal(7),
     revision: z.number().int().nonnegative(),
-    spaces: z.object({ normal: spaceDataSchema, private: spaceDataSchema }),
-    normalSettings: spaceSettingsSchema,
-    privateSettingOverrides: spaceSettingsSchema.partial().extend({
-      language: z.enum(['zh-CN', 'en']).optional(),
-      sidebarMode: z.enum(['always', 'auto', 'hidden']).optional(),
-      sidebarPosition: z.enum(['left', 'center', 'right']).optional(),
-    }),
-    privateSecurity: z.object({ protected: z.boolean(), locked: z.boolean() }),
-    encryptedGroupIndex: z
-      .object({
-        labels: z.array(groupLabelSchema).max(400),
-        hasLegacyGroups: z.boolean(),
-        usage: catalogUsageSchema.optional(),
-        folderIds: z.array(idSchema).max(4000).optional(),
-        siteIds: z.array(idSchema).max(20000).optional(),
-      })
-      .optional(),
+    data: spaceDataSchema,
+    settings: spaceSettingsSchema,
     local: localStateSchema,
   })
   .superRefine((state, ctx) => {
-    for (const spaceId of spaceIdSchema.options) {
-      if (
-        !state.spaces[spaceId].groups.some((item) => item.id === state.local.activeGroup[spaceId])
-      )
-        ctx.addIssue({ code: 'custom', message: 'errors.model.missingActiveGroup' });
-    }
-    const validateEngines = (settings: SpaceSettings) => {
-      const ids = settings.searchEngines.map((engine) => engine.id);
-      if (new Set(ids).size !== ids.length)
-        ctx.addIssue({ code: 'custom', message: 'errors.model.duplicateSearchEngineId' });
-      if (settings.searchEngine !== BROWSER_SEARCH_ENGINE && !ids.includes(settings.searchEngine))
-        ctx.addIssue({ code: 'custom', message: 'errors.model.missingSearchEngine' });
-    };
-    validateEngines(state.normalSettings);
-    validateEngines(effectiveSettings(state, 'private'));
+    if (!state.data.groups.some((group) => group.id === state.local.activeGroup))
+      ctx.addIssue({ code: 'custom', message: 'errors.model.missingActiveGroup' });
+    const { searchEngines, searchEngine } = state.settings;
+    const ids = searchEngines.map((engine) => engine.id);
+    if (new Set(ids).size !== ids.length)
+      ctx.addIssue({ code: 'custom', message: 'errors.model.duplicateSearchEngineId' });
+    if (searchEngine !== BROWSER_SEARCH_ENGINE && !ids.includes(searchEngine))
+      ctx.addIssue({ code: 'custom', message: 'errors.model.missingSearchEngine' });
   });
 
 export type Group = z.infer<typeof groupSchema>;
-export type GroupLabel = z.infer<typeof groupLabelSchema>;
 export type Folder = z.infer<typeof folderSchema>;
 export type Site = z.infer<typeof siteSchema>;
 export type Tombstone = z.infer<typeof tombstoneSchema>;
@@ -278,52 +234,38 @@ export const defaultSettings: SpaceSettings = {
   overlay: 0.1,
 };
 
-function createSpace(prefix: SpaceId): SpaceData {
-  const groupId = `${prefix}-group-home`;
-  return {
-    groups: [
-      {
-        id: groupId,
-        name: '主页',
-        order: 0,
-        createdAt: 0,
-        updatedAt: 0,
-        changeId: `initial-${groupId}`,
-      },
-    ],
-    folders: [],
-    sites: [],
-    tombstones: [],
-  };
+export const emptyGroup: Group = {
+  id: 'raytab-empty-normal',
+  name: 'Home',
+  order: 0,
+  createdAt: 0,
+  updatedAt: 0,
+  changeId: 'raytab-empty-normal',
+};
+
+export function listGroups(state: RayState) {
+  return state.data.groups
+    .filter((group) => group.id !== emptyGroup.id)
+    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
 
 export function createInitialState(): RayState {
-  const normal = createSpace('normal');
-  const privateSpace = createSpace('private');
+  const group = {
+    ...emptyGroup,
+    id: 'normal-group-home',
+    changeId: 'initial-normal-group-home',
+    name: '主页',
+  };
   return {
-    schemaVersion: 5,
+    schemaVersion: 7,
     revision: 0,
-    spaces: { normal, private: privateSpace },
-    normalSettings: { ...defaultSettings },
-    privateSettingOverrides: {},
-    privateSecurity: { protected: false, locked: false },
-    local: {
-      activeSpace: 'normal',
-      activeGroup: { normal: normal.groups[0].id, private: privateSpace.groups[0].id },
-      selectedFolder: { normal: {}, private: {} },
-      homeMode: 'navigation',
-      onboardingComplete: false,
-    },
+    data: { groups: [group], folders: [], sites: [], tombstones: [] },
+    settings: structuredClone(defaultSettings),
+    local: { activeGroup: group.id, selectedFolder: {}, homeMode: 'navigation' },
   };
 }
-export function createLockedPrivateSpace() {
-  return createSpace('private');
-}
-export function effectiveSettings(state: RayState, spaceId: SpaceId): SpaceSettings {
-  const settings =
-    spaceId === 'normal'
-      ? state.normalSettings
-      : { ...state.normalSettings, ...state.privateSettingOverrides };
+
+export function effectiveSettings({ settings }: RayState): SpaceSettings {
   if (browserSearchEnabled && settings.searchEngine === BROWSER_SEARCH_ENGINE) return settings;
   const preferredId =
     settings.searchEngine === BROWSER_SEARCH_ENGINE
@@ -340,13 +282,6 @@ export function normalizeUrl(value: string) {
   if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password)
     throw new AppError('messages.enterAnHttpOrHttpsUrlWithoutEmbeddedCredentials');
   return url.href;
-}
-export function resourceIds(state: RayState) {
-  return new Set(
-    spaceIdSchema.options.flatMap((spaceId) => [
-      ...spaceResourceIds(state.spaces[spaceId], effectiveSettings(state, spaceId)),
-    ]),
-  );
 }
 export function spaceResourceIds(space: SpaceData, settings: Pick<SpaceSettings, 'wallpaperId'>) {
   const ids = new Set<string>();

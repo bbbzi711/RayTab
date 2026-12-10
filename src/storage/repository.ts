@@ -5,5 +5,5 @@ const channel =
   typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('raytab-updates');
 
 export const repository = createRepository(RAY_DATABASE_NAME, (commit) => {
-  channel?.postMessage(commit ?? 'updated');
+  channel?.postMessage(commit);
 });

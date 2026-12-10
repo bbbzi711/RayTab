@@ -29,6 +29,20 @@ export function resolveWebDavFileUrl(value: string) {
   return resolveWebDavTarget(value).fileUrl;
 }
 
+// Only strong ETags can guard an update with If-Match. A content digest can
+// still verify a full GET when the server has no usable validator.
+const strongETag = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
+
+async function fileVersion(response: Response, content: string) {
+  const etag = response.headers.get('etag');
+  if (etag && strongETag.test(etag)) return etag;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  );
+  return 'sha256:' + hex;
+}
+
 export function createWebDavProvider(config: SyncConnection): SyncProvider {
   const { fileUrl, directoryUrl } = resolveWebDavTarget(config.url);
   const authorization = `Basic ${btoa(`${config.username}:${config.password}`)}`;
@@ -38,15 +52,16 @@ export function createWebDavProvider(config: SyncConnection): SyncProvider {
       Accept: 'application/json',
     };
     // A wildcard or list could validate a different file version than our local baseline.
-    if (ifNoneMatch && /^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(ifNoneMatch))
-      headers['If-None-Match'] = ifNoneMatch;
+    if (ifNoneMatch && strongETag.test(ifNoneMatch)) headers['If-None-Match'] = ifNoneMatch;
     try {
       const response = await request(fileUrl, {
         headers,
         cache: 'no-store',
       });
       if (response.status === 304) return 'not-modified';
-      return { content: await response.text(), version: response.headers.get('etag') };
+      const content = await response.text();
+      const version = await fileVersion(response, content);
+      return version === ifNoneMatch ? 'not-modified' : { content, version };
     } catch (error) {
       if (error instanceof SyncProviderError && error.code === 'not-found') return null;
       throw error;
@@ -72,10 +87,12 @@ export function createWebDavProvider(config: SyncConnection): SyncProvider {
         Authorization: authorization,
         'Content-Type': 'application/json',
       };
+      if (expectedVersion && !strongETag.test(expectedVersion))
+        throw new SyncProviderError('errors.sync.strongETagRequired', 'conflict');
       if (expectedVersion) headers['If-Match'] = expectedVersion;
       else headers['If-None-Match'] = '*';
       const response = await request(fileUrl, { method: 'PUT', headers, body: content });
-      return response.headers.get('etag');
+      return fileVersion(response, content);
     },
   };
 }

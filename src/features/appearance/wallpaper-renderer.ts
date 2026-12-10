@@ -4,7 +4,6 @@ import type { WallpaperDisplay } from './wallpaper-source';
 import { resolveHomeTextColors } from './text-colors';
 import { DEFAULT_WALLPAPER_URL, gradientPresets, bingDailyUrl } from './wallpapers';
 
-let scope = 'normal';
 let generation = 0;
 let requestedSource: string | undefined;
 let requestedVersion: string | undefined;
@@ -94,8 +93,8 @@ function rememberColor(source: string, color: string) {
 }
 
 async function saveCache(cache: WallpaperCache) {
-  // Previews and private wallpapers never enter the startup cache.
-  if (scope !== 'normal' || !rememberColor(cache.source, cache.color)) return;
+  // Previews never enter the startup cache.
+  if (!rememberColor(cache.source, cache.color)) return;
   const db = await openRayDatabase();
   try {
     const saved = await db.get('wallpapers', 'current');
@@ -106,8 +105,7 @@ async function saveCache(cache: WallpaperCache) {
       Boolean(saved.blob) === Boolean(cache.blob)
     )
       return;
-    if (scope === 'normal' && loaded?.source === cache.source)
-      await db.put('wallpapers', cache, 'current');
+    if (loaded?.source === cache.source) await db.put('wallpapers', cache, 'current');
   } finally {
     db.close();
   }
@@ -188,11 +186,10 @@ async function localImage(display: WallpaperDisplay, allowPrevious = false) {
 
 export function displayWallpaper(
   display: WallpaperDisplay,
-  nextScope = 'normal',
   localOnly = false,
   resourceVersion = '0:0',
 ) {
-  const task = renderWallpaper(display, nextScope, localOnly, resourceVersion);
+  const task = renderWallpaper(display, localOnly, resourceVersion);
   if (pending && requestedSource === display.source && requestedVersion === resourceVersion)
     pendingTask = task;
   return task;
@@ -200,16 +197,10 @@ export function displayWallpaper(
 
 async function renderWallpaper(
   display: WallpaperDisplay,
-  nextScope: string,
   localOnly: boolean,
   resourceVersion: string,
 ) {
   layers();
-  if (scope !== nextScope) {
-    clearImage();
-    requestedSource = undefined;
-  }
-  scope = nextScope;
   const color =
     display.resourceId || display.remoteUrl
       ? (loaded?.cache.color ?? display.color)
@@ -260,7 +251,7 @@ async function renderWallpaper(
   let candidate: string | undefined;
   let loadingDefaultPhoto = false;
   try {
-    let cache = nextScope === 'normal' ? await localImage(display, localOnly) : undefined;
+    let cache = await localImage(display, localOnly);
     if (
       cache &&
       !localOnly &&

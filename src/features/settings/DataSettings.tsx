@@ -1,21 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from '@/lib/zod';
 import { useTranslation } from 'react-i18next';
-import { listGroupTabs } from '@/storage/group-privacy';
+import { emptyGroup, listGroups } from '@/storage/model';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import {
-  backupSummary,
+  backupSchema,
   createBackup,
   encodeBackup,
   parseBackup,
   restoreBackup,
-  restoreRange,
-  type BackupDocument,
 } from '@/features/backup/backup';
 import {
   deduplicateBookmarks,
@@ -64,45 +61,23 @@ const restoreSchema = z
   .object({
     action: z.enum(['preview', 'restore']),
     file: fileListSchema.optional(),
-    document: z.custom<BackupDocument>().optional(),
+    document: backupSchema.optional(),
     mode: z.enum(['merge', 'replace']),
-    password: z.string(),
   })
   .superRefine((value, ctx) => {
     if (value.action === 'preview' && !value.file?.length)
       ctx.addIssue({ code: 'custom', path: ['file'], message: 'settings.chooseBackupFile' });
     if (value.action === 'restore' && !value.document)
       ctx.addIssue({ code: 'custom', path: ['document'], message: 'settings.chooseBackupFile' });
-    if (value.action === 'restore' && value.document?.spaces.private?.protected && !value.password)
-      ctx.addIssue({ code: 'custom', path: ['password'], message: 'settings.required' });
   });
-export const backupExportSchema = z.object({
-  range: z.enum(['normal', 'private', 'all']),
-  password: z.string(),
-});
-
-function usePrivateLockReset(reset: () => void, enabled = true) {
+function useOperationBoundary() {
   const version = useRef(0);
-  const resetLatest = useRef(reset);
-  resetLatest.current = reset;
-  useEffect(() => {
-    if (enabled && useRayTabStore.getState().state?.privateSecurity.locked) resetLatest.current();
-    const unsubscribe = useRayTabStore.subscribe((store, previous) => {
-      if (
-        enabled &&
-        store.state?.privateSecurity.locked &&
-        !previous.state?.privateSecurity.locked
-      ) {
-        version.current += 1;
-        resetLatest.current();
-      }
-    });
-    return () => {
-      version.current += 1;
-      unsubscribe();
-      resetLatest.current();
-    };
-  }, [enabled]);
+  useEffect(
+    () => () => {
+      version.current++;
+    },
+    [],
+  );
   return () => {
     const startedAt = version.current;
     return () => startedAt === version.current;
@@ -113,18 +88,36 @@ export function DataSettings({
   report,
   disabled,
   cloudRestore,
-  importGroupId,
 }: {
   report: DraftReporter;
   disabled: boolean;
   cloudRestore: { available: boolean; run: () => void; hint?: string };
-  importGroupId?: string;
 }) {
   const { t } = useTranslation();
-  const exportFormId = useId();
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string>();
+  useDraftStatus('backup-export', false, exporting, report);
   const [task, setTask] = useState<'import' | 'export' | 'restore'>();
   const [openedImport, setOpenedImport] = useState(false);
   const [showLocalRestore, setShowLocalRestore] = useState(false);
+
+  async function exportBackup() {
+    setTask('export');
+    setExporting(true);
+    setExportError(undefined);
+    try {
+      const { state, resources } = await repository.snapshot();
+      const backup = await createBackup(state, resources);
+      download(
+        'raytab-backup-' + backup.createdAt.slice(0, 10) + '.json',
+        JSON.stringify(encodeBackup(backup), null, 2),
+      );
+    } catch (reason) {
+      setExportError(errorMessage(reason));
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
     <SettingsSection title={t('settings.sections.dataManagement')}>
       <div className="min-w-0 divide-y divide-border">
@@ -153,7 +146,7 @@ export function DataSettings({
             className="mt-3 border-t border-border pt-3.5"
             hidden={task !== 'import'}
           >
-            {openedImport && <BookmarkImport groupId={importGroupId} report={report} />}
+            {openedImport && <BookmarkImport report={report} />}
           </div>
         </div>
         <div className="py-1">
@@ -161,12 +154,11 @@ export function DataSettings({
             <h3 className="min-w-0 text-[13px] font-medium">{t('settings.backupActionsTitle')}</h3>
             <div className="settings-form-actions">
               <Button
-                type="submit"
-                form={exportFormId}
+                type="button"
                 size="form-action"
                 variant="outline"
-                disabled={disabled}
-                onClick={() => setTask('export')}
+                disabled={disabled || exporting}
+                onClick={exportBackup}
               >
                 {t('settings.exportAction')}
               </Button>
@@ -183,9 +175,11 @@ export function DataSettings({
               </Button>
             </div>
           </div>
-          <div id="backup-task-export" hidden={task !== 'export'}>
-            <BackupExport formId={exportFormId} report={report} />
-          </div>
+          {task === 'export' && exportError && (
+            <div className="mt-3 border-t border-border pt-4">
+              <FormError error={{ message: exportError }} />
+            </div>
+          )}
           <div
             id="backup-task-restore"
             className="mt-3 border-t border-border pt-4"
@@ -240,15 +234,12 @@ export function DataSettings({
   );
 }
 
-export function BookmarkImport({ groupId, report }: { groupId?: string; report: DraftReporter }) {
+function BookmarkImport({ report }: { report: DraftReporter }) {
   const { t } = useTranslation();
   const dispatch = useRayTabStore((store) => store.dispatch);
   const state = useRayTabStore((store) => store.state)!;
-  const groups = useMemo(
-    () => listGroupTabs(state).filter((group) => !group.encrypted || !state.privateSecurity.locked),
-    [state],
-  );
-  const selectedGroup = groupId ?? state.local.activeGroup[state.local.activeSpace];
+  const groups = useMemo(() => listGroups(state), [state]);
+  const selectedGroup = state.local.activeGroup;
   const activeGroup = groups.find((group) => group.id === selectedGroup)?.id ?? groups[0]?.id ?? '';
   const defaults = {
     action: 'preview' as const,
@@ -270,7 +261,7 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
   });
   useDraftStatus('bookmark-import', Boolean(file?.length || items.length), isSubmitting, report);
   const target = groups.find((group) => group.id === targetId);
-  const targetSites = target && state.spaces[target.spaceId].sites;
+  const targetSites = target && state.data.sites;
   const candidates = useMemo(
     () =>
       deduplicateBookmarks(
@@ -284,7 +275,7 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
     form.resetField('file');
     form.reset(defaults);
   }
-  const operationBoundary = usePrivateLockReset(clearImport);
+  const operationBoundary = useOperationBoundary();
   const submit = form.handleSubmit(async (values) => {
     const isCurrent = operationBoundary();
     try {
@@ -304,7 +295,6 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
       }
       await dispatch({
         type: 'import-bookmarks',
-        spaceId: target.spaceId,
         groupId: values.groupId,
         items: candidates,
       });
@@ -444,37 +434,6 @@ export function BookmarkImport({ groupId, report }: { groupId?: string; report: 
   );
 }
 
-function BackupExport({ formId, report }: { formId: string; report: DraftReporter }) {
-  const form = useForm<z.infer<typeof backupExportSchema>>({
-    resolver: zodResolver(backupExportSchema),
-    defaultValues: { range: 'normal', password: '' },
-  });
-  const { isDirty, isSubmitting, errors } = form.formState;
-  useDraftStatus('backup-export', isDirty, isSubmitting, report);
-  return (
-    <form
-      id={formId}
-      className="settings-form grid min-w-0 gap-3.5 text-sm not-empty:mt-3 not-empty:border-t not-empty:border-border not-empty:pt-4"
-      noValidate
-      onSubmit={form.handleSubmit(async () => {
-        try {
-          const snapshot = await repository.snapshot('normal');
-          const backup = await createBackup(snapshot.state, snapshot.resources, 'normal');
-          download(
-            'raytab-backup-' + new Date().toISOString().slice(0, 10) + '.json',
-            JSON.stringify(encodeBackup(backup), null, 2),
-          );
-          form.reset({ range: 'normal', password: '' });
-        } catch (reason) {
-          form.setError('root', { message: errorMessage(reason) });
-        }
-      })}
-    >
-      <FormError error={errors.root} />
-    </form>
-  );
-}
-
 function BackupRestore({ report }: { report: DraftReporter }) {
   const { t } = useTranslation();
   const refresh = useRayTabStore((store) => store.refresh);
@@ -484,9 +443,8 @@ function BackupRestore({ report }: { report: DraftReporter }) {
     file: undefined,
     document: undefined,
     mode: 'replace' as const,
-    password: '',
   };
-  const form = useForm<z.infer<typeof restoreSchema>>({
+  const form = useForm<z.input<typeof restoreSchema>, unknown, z.output<typeof restoreSchema>>({
     resolver: zodResolver(restoreSchema),
     defaultValues: defaults,
   });
@@ -495,13 +453,13 @@ function BackupRestore({ report }: { report: DraftReporter }) {
     control: form.control,
     name: ['document', 'mode', 'file'],
   });
-  const summary = backup ? backupSummary(backup) : undefined;
+  const data = backup?.payload?.data;
   useDraftStatus('backup-restore', Boolean(file?.length || backup), isSubmitting, report);
   function clearRestore() {
     form.resetField('file');
     form.reset(defaults);
   }
-  const operationBoundary = usePrivateLockReset(clearRestore);
+  const operationBoundary = useOperationBoundary();
   return (
     <form
       className="settings-form grid min-w-0 gap-3.5 text-sm"
@@ -511,20 +469,11 @@ function BackupRestore({ report }: { report: DraftReporter }) {
         try {
           if (values.action === 'preview') {
             form.setValue('document', undefined);
-            form.resetField('password', { defaultValue: '' });
-            const document = await parseBackup(await values.file![0].text());
+            const document = parseBackup(await values.file![0].text());
             if (!isCurrent()) return;
-            if (
-              useRayTabStore.getState().state?.privateSecurity.locked &&
-              restoreRange(document, true) !== 'normal'
-            ) {
-              form.setError('root', { message: t('settings.unlockForRestore') });
-              return;
-            }
             form.setValue('document', document, {
               shouldDirty: true,
             });
-            form.resetField('password', { defaultValue: '' });
             form.clearErrors();
             return;
           }
@@ -533,15 +482,7 @@ function BackupRestore({ report }: { report: DraftReporter }) {
             values.mode === 'replace' &&
             !(await confirm({
               title: t('settings.replaceTitle'),
-              description: t('settings.replaceHelp', {
-                range: t(
-                  'settings.ranges.' +
-                    restoreRange(
-                      values.document,
-                      Boolean(useRayTabStore.getState().state?.privateSecurity.protected),
-                    ),
-                ),
-              }),
+              description: t('settings.replaceHelp'),
               confirmText: t('settings.replaceRestore'),
               cancelText: t('settings.cancel'),
               variant: 'destructive',
@@ -551,50 +492,21 @@ function BackupRestore({ report }: { report: DraftReporter }) {
           if (!isCurrent()) return;
           const current = await repository.read();
           if (!isCurrent()) return;
-          const result = await restoreBackup(
-            current,
-            values.document,
-            values.mode,
-            values.password || undefined,
-          );
-          if (!isCurrent()) return;
-          const restore = () =>
-            repository.restore(result.state, result.resources, {
-              expectedRevision: current.revision,
-              ...(result.preserveGroupEncryption ? { protectWith: values.password } : {}),
-              range: result.range,
-            });
-          if (
-            result.preserveGroupEncryption ||
-            (current.privateSecurity.protected && result.range !== 'normal')
-          ) {
-            const { withGroupProtectionSyncGuard } = await import('@/sync/core/engine');
-            const protectedData = result.state.spaces.private;
-            await withGroupProtectionSyncGuard(
-              [
-                ...protectedData.groups.map(({ id }) => ({ groupId: id })),
-                ...protectedData.folders.map(({ id }) => ({ folderId: id })),
-                { siteIds: protectedData.sites.map(({ id }) => id) },
-              ],
-              restore,
-            );
-          } else {
-            await restore();
-          }
+          const result = restoreBackup(current, values.document, values.mode);
+          await repository.restore(result.state, result.resources, current.revision);
           await refresh();
           clearRestore();
           toast.success(t('settings.backupRestored'));
           if (!isCurrent()) return;
-          for (const spaceId of ['normal', 'private'] as const) {
-            const recovery = result.recoveries[spaceId];
-            if (!recovery) continue;
+          const { recovery } = result;
+          if (recovery) {
             toast.info(
               t('settings.syncRecovered', {
                 sites: recovery.sites,
                 folders: recovery.folders,
                 group:
-                  result.state.spaces[spaceId].groups.find((group) => group.id === recovery.groupId)
-                    ?.name ?? 'Recovered',
+                  result.state.data.groups.find((group) => group.id === recovery.groupId)?.name ??
+                  'Recovered',
               }),
             );
           }
@@ -611,7 +523,6 @@ function BackupRestore({ report }: { report: DraftReporter }) {
         registration={form.register('file', {
           onChange: () => {
             form.setValue('document', undefined, { shouldDirty: true });
-            form.resetField('password', { defaultValue: '' });
           },
         })}
         disabled={isSubmitting}
@@ -628,32 +539,18 @@ function BackupRestore({ report }: { report: DraftReporter }) {
           {t('settings.previewBackup')}
         </Button>
       </div>
-      {backup && summary && (
+      {backup && !data && <p>{t('messages.noCompatibleBackupData')}</p>}
+      {data && (
         <div className="data-preview">
           <div className="data-preview-content">
             <strong>{t('settings.backupPreview')}</strong>
-            {summary.normal && (
-              <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-                {t('settings.spaceSummary', {
-                  space: t('settings.normalSpace'),
-                  groups: summary.normal.groups,
-                  folders: summary.normal.folders,
-                  sites: summary.normal.sites,
-                })}
-              </p>
-            )}
-            {summary.private && (
-              <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
-                {'protected' in summary.private
-                  ? t('settings.encryptedPrivate')
-                  : t('settings.spaceSummary', {
-                      space: t('settings.legacyHiddenGroups'),
-                      groups: summary.private.groups,
-                      folders: summary.private.folders,
-                      sites: summary.private.sites,
-                    })}
-              </p>
-            )}
+            <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
+              {t('settings.spaceSummary', {
+                groups: data.groups.filter((group) => group.id !== emptyGroup.id).length,
+                folders: data.folders.length,
+                sites: data.sites.length,
+              })}
+            </p>
           </div>
           <Controller
             control={form.control}
@@ -674,19 +571,6 @@ function BackupRestore({ report }: { report: DraftReporter }) {
           <p className="wrap-anywhere text-xs leading-5 text-muted-foreground">
             {t(mode === 'merge' ? 'settings.mergeHelp' : 'settings.replaceModeHelp')}
           </p>
-          {backup.spaces.private?.protected && (
-            <label>
-              <span>{t('settings.restorePassword')}</span>
-              <Input
-                type="password"
-                autoComplete="current-password"
-                {...form.register('password')}
-                aria-invalid={Boolean(errors.password)}
-                disabled={isSubmitting}
-              />
-            </label>
-          )}
-          <FormError error={errors.password} />
           <div className="settings-form-actions border-t border-border pt-3">
             <Button
               type="submit"

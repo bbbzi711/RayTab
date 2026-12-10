@@ -20,7 +20,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { selectEffectiveSettings, useRayTabStore } from '@/storage/store';
 import { errorMessage } from '@/lib/errors';
 import type { SpaceSettings } from '@/storage/model';
-import { SearchEngineSettings, type SaveSettings } from './SettingsForms';
+import { SearchEngineSettings } from './SettingsForms';
 import {
   RangeSetting,
   SettingsSection,
@@ -36,7 +36,6 @@ const SyncSettings = lazy(() =>
   import('./SyncSettings').then((module) => ({ default: module.SyncSettings })),
 );
 
-const settingsPartition = 'normal';
 export const settingsTabs = ['appearance', 'layout', 'general', 'data'] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 
@@ -58,21 +57,19 @@ export type SettingsHandle = { canClose: () => Promise<boolean> };
 export default function SettingsPanel({
   ref,
   onClose,
-  importGroupId,
+
   initialTab = 'appearance',
   expandSearchEngines = false,
 }: {
   ref?: Ref<SettingsHandle>;
   onClose: () => void;
-  importGroupId?: string;
+
   initialTab?: SettingsTab;
   expandSearchEngines?: boolean;
 }) {
   const { t } = useTranslation();
-  const settings = useRayTabStore(
-    useShallow((store) => selectEffectiveSettings(store, settingsPartition)),
-  )!;
-  const savedSettings = useRayTabStore((store) => store.state?.normalSettings)!;
+  const settings = useRayTabStore(useShallow(selectEffectiveSettings))!;
+  const savedSettings = useRayTabStore((store) => store.state?.settings)!;
   const dispatch = useRayTabStore((store) => store.dispatch);
   const previewSettings = useRayTabStore((store) => store.previewSettings);
   const clearPreview = useRayTabStore((store) => store.clearSettingsPreview);
@@ -109,7 +106,7 @@ export default function SettingsPanel({
 
   useEffect(
     () => () => {
-      clearPreview(settingsPartition);
+      clearPreview();
     },
     [clearPreview],
   );
@@ -124,15 +121,14 @@ export default function SettingsPanel({
 
   const persistSettings = useCallback(
     async (patch: Partial<SpaceSettings>, assets?: Map<string, Blob>, retryable = false) => {
-      if (retryable || 'background' in patch) previewSettings(settingsPartition, patch);
+      if (retryable || 'background' in patch) previewSettings(patch);
       setSaving(true);
-      const persist = () =>
-        dispatch({ type: 'settings', spaceId: settingsPartition, patch }, assets);
+      const persist = () => dispatch({ type: 'settings', patch }, assets);
       const operation = queue.current.then(persist, persist);
       queue.current = operation;
       try {
         await operation;
-        clearPreview(settingsPartition, patch);
+        clearPreview(patch);
         setFailedPatch((current) =>
           Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch))),
         );
@@ -153,12 +149,10 @@ export default function SettingsPanel({
     [dispatch, previewSettings, clearPreview],
   );
 
-  const save: SaveSettings = persistSettings;
   const update = (patch: Partial<SpaceSettings>) =>
     void persistSettings(patch, undefined, true).catch((reason: unknown) =>
       toast.error(errorMessage(reason)),
     );
-  const preview = (patch: Partial<SpaceSettings>) => previewSettings(settingsPartition, patch);
 
   const canClose = async () => {
     if (busy) {
@@ -166,7 +160,7 @@ export default function SettingsPanel({
       return false;
     }
     const unsavedPreview = useRayTabStore.getState().settingsPreview;
-    if (hasDraft || unsavedPreview?.spaceId === settingsPartition) {
+    if (hasDraft || unsavedPreview) {
       if (
         !(await confirm({
           title: t('settings.discardTitle'),
@@ -178,7 +172,7 @@ export default function SettingsPanel({
       )
         return false;
     }
-    clearPreview(settingsPartition);
+    clearPreview();
     return true;
   };
 
@@ -198,7 +192,7 @@ export default function SettingsPanel({
       max={max}
       step={step}
       format={format}
-      onPreview={(value) => preview({ [key]: value })}
+      onPreview={(value) => previewSettings({ [key]: value })}
       onCommit={(value) => update({ [key]: value })}
     />
   );
@@ -232,9 +226,9 @@ export default function SettingsPanel({
   const retry = () => {
     const pending = useRayTabStore.getState().settingsPreview;
     const patch = { ...failedPatch };
-    if (pending?.spaceId === settingsPartition)
+    if (pending)
       for (const key of Object.keys(patch) as (keyof SpaceSettings)[])
-        if (key in pending.patch) Object.assign(patch, { [key]: pending.patch[key] });
+        if (key in pending) Object.assign(patch, { [key]: pending[key] });
     void persistSettings(patch, undefined, true).catch((reason: unknown) =>
       toast.error(errorMessage(reason)),
     );
@@ -367,10 +361,10 @@ export default function SettingsPanel({
                 <WallpaperSettings
                   settings={settings}
                   savedUrl={savedSettings.onlineWallpaperUrl}
-                  save={save}
+                  save={persistSettings}
                   report={report}
                   onUpdate={update}
-                  onPreview={preview}
+                  onPreview={previewSettings}
                 />
                 {numberRange('overlay', 0, 0.8, 0.05, (value) => Math.round(value * 100) + '%')}
               </SettingsSection>
@@ -388,7 +382,7 @@ export default function SettingsPanel({
                   max={104}
                   step={1}
                   format={(value) => value + 'px'}
-                  onPreview={(value) => preview(iconSizePatch(value))}
+                  onPreview={(value) => previewSettings(iconSizePatch(value))}
                   onCommit={(value) => update(iconSizePatch(value))}
                 />
                 <div className="grid gap-2 py-2">
@@ -517,7 +511,11 @@ export default function SettingsPanel({
                   className="border-t border-[var(--glass-card-border)] pt-2 pb-1"
                   hidden={!showSearchEngines}
                 >
-                  <SearchEngineSettings settings={savedSettings} save={save} report={report} />
+                  <SearchEngineSettings
+                    settings={savedSettings}
+                    save={persistSettings}
+                    report={report}
+                  />
                 </div>
               </div>
             </SettingsSection>,
@@ -528,7 +526,6 @@ export default function SettingsPanel({
             <Suspense fallback={<p role="status">{t('settings.loading')}</p>}>
               <SyncSettings
                 report={report}
-                importGroupId={importGroupId}
                 localBusy={['bookmark-import', 'backup-export', 'backup-restore'].some(
                   (id) => drafts[id]?.busy,
                 )}

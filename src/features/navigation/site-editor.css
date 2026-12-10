@@ -174,10 +174,7 @@
     0 0 0 2px var(--preferences-surface),
     0 0 0 4px var(--preferences-accent);
 }
-.site-edit-auto-color[aria-pressed='true'] {
-  outline: 2px solid var(--preferences-accent);
-  outline-offset: 1px;
-}
+.site-edit-auto-color[aria-pressed='true'],
 .site-edit-custom-color[data-state='checked'] {
   outline: 2px solid var(--preferences-accent);
   outline-offset: 1px;

@@ -13,8 +13,7 @@ import { nextFeaturedPhoto } from '@/features/appearance/wallpapers';
 import { NavigationPage, type NavigationHandle } from '@/features/navigation/NavigationPage';
 import { MoveDialog, NameDialog } from '@/features/navigation/NavigationDialogs';
 import { SearchBar } from '@/features/search/SearchBar';
-import { listGroupTabs, type GroupTab } from '@/storage/group-privacy';
-import type { Group, GroupIconName, RayState } from '@/storage/model';
+import { listGroups, type Group, type GroupIconName, type RayState } from '@/storage/model';
 import { selectEffectiveSettings, startRayTabStore, useRayTabStore } from '@/storage/store';
 import { Clock } from '@/widgets/clock/Clock';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -27,10 +26,8 @@ import type { SettingsHandle, SettingsTab } from '@/features/settings/SettingsPa
 
 const SettingsPanel = lazy(() => import('@/features/settings/SettingsPanel'));
 
-function deletionDestinations(state: RayState, group: GroupTab) {
-  return listGroupTabs(state).filter(
-    (candidate) => candidate.spaceId === 'normal' && candidate.id !== group.id,
-  );
+function deletionDestinations(state: RayState, group: Group) {
+  return listGroups(state).filter((candidate) => candidate.id !== group.id);
 }
 
 export default function App() {
@@ -42,25 +39,22 @@ export default function App() {
   const error = useRayTabStore((store) => store.error);
   const state = useRayTabStore((store) => store.state);
   const homeMode = useRayTabStore((store) => store.state?.local.homeMode);
-  const settings = useRayTabStore(useShallow((store) => selectEffectiveSettings(store, 'normal')));
+  const settings = useRayTabStore(useShallow(selectEffectiveSettings));
   const dispatch = useRayTabStore((store) => store.dispatch);
   const refresh = useRayTabStore((store) => store.refresh);
   useEffect(startRayTabStore, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [expandSearchEngines, setExpandSearchEngines] = useState(false);
-  const [groupToMove, setGroupToMove] = useState<GroupTab | null>(null);
+  const [groupToMove, setGroupToMove] = useState<Group | null>(null);
   const [groupNameTarget, setGroupNameTarget] = useState<{
     item?: Group;
     anchor?: HTMLElement;
   } | null>(null);
   const [confirmGroupDeletion, groupDeletionConfirmation] = useConfirm();
-  const groupTabs = useMemo(
-    () => (state ? listGroupTabs(state).filter((group) => group.spaceId === 'normal') : []),
-    [state],
-  );
+  const groupTabs = useMemo(() => (state ? listGroups(state) : []), [state]);
   const displayedGroup =
-    groupTabs.find((group) => group.id === state?.local.activeGroup.normal) ?? groupTabs[0];
+    groupTabs.find((group) => group.id === state?.local.activeGroup) ?? groupTabs[0];
   const navigationVisible = homeMode === 'navigation';
   const openSettings = (
     tab: SettingsTab = 'appearance',
@@ -114,31 +108,21 @@ export default function App() {
       </main>
     );
 
-  const selectGroup = async (group: GroupTab) => {
-    const current = useRayTabStore.getState().state;
-    if (
-      current?.local.activeSpace !== 'normal' ||
-      current.local.activeGroup.normal !== group.id ||
-      current.local.selectedFolder.normal[group.id]
-    ) {
-      await dispatch({ type: 'switch-space', spaceId: 'normal', groupId: group.id });
-    }
-  };
-
-  const openGroup = (group?: GroupTab) =>
+  const openGroup = (groupId: string) =>
     leaveSettings(async () => {
-      if (!group) return;
+      const current = useRayTabStore.getState().state;
+      if (current?.local.activeGroup === groupId && !current.local.selectedFolder[groupId]) return;
       try {
-        await selectGroup(group);
+        await dispatch({ type: 'select-group', groupId });
       } catch (reason) {
         toast.error(errorMessage(reason));
       }
     });
 
-  const deleteGroup = async (group: GroupTab) => {
+  const deleteGroup = async (group: Group) => {
     try {
       const latest = useRayTabStore.getState().state;
-      const source = latest?.spaces.normal;
+      const source = latest?.data;
       if (!latest || !source?.groups.some((candidate) => candidate.id === group.id))
         throw new AppError('messages.theDestinationGroupDoesNotExist');
       const siteIds = source.sites
@@ -164,7 +148,6 @@ export default function App() {
       ) {
         await dispatch({
           type: 'remove-group',
-          spaceId: 'normal',
           id: group.id,
           siteIds,
           folderIds,
@@ -178,17 +161,9 @@ export default function App() {
 
   const openAddGroup = (anchor?: HTMLElement) => setGroupNameTarget({ anchor });
 
-  const openEditGroup = (tab: GroupTab) => {
-    const group = useRayTabStore
-      .getState()
-      .state?.spaces.normal.groups.find((item) => item.id === tab.id);
-    if (group) setGroupNameTarget({ item: group });
-    else toast.error(t('messages.theDestinationGroupDoesNotExist'));
-  };
-
-  const reorderGroup = async (tab: GroupTab, beforeId?: string) => {
+  const reorderGroup = async (tab: Group, beforeId?: string) => {
     try {
-      await dispatch({ type: 'move-group', spaceId: 'normal', id: tab.id, beforeId });
+      await dispatch({ type: 'move-group', id: tab.id, beforeId });
     } catch (reason) {
       toast.error(errorMessage(reason));
     }
@@ -197,18 +172,11 @@ export default function App() {
   const handleGroupNameSave = async (name: string, icon?: GroupIconName) => {
     if (!groupNameTarget) return;
     const isNew = !groupNameTarget.item;
-    const id = isNew ? crypto.randomUUID() : groupNameTarget.item!.id;
-    const expected = isNew ? undefined : groupNameTarget.item!.updatedAt;
-    await dispatch({ type: 'save-group', spaceId: 'normal', id, name, icon, expected });
+    const id = groupNameTarget.item?.id ?? crypto.randomUUID();
+    const expected = groupNameTarget.item?.updatedAt;
+    await dispatch({ type: 'save-group', id, name, icon, expected });
     if (isNew && !settingsOpen) {
-      await openGroup({
-        id,
-        name,
-        order: 0,
-        spaceId: 'normal',
-        encrypted: false,
-        hidden: false,
-      });
+      await openGroup(id);
     }
   };
 
@@ -246,7 +214,6 @@ export default function App() {
     try {
       await dispatch({
         type: 'settings',
-        spaceId: 'normal',
         patch: { featuredPhotoUrl: nextFeaturedPhoto(settings.featuredPhotoUrl) },
       });
     } catch (reason) {
@@ -289,7 +256,7 @@ export default function App() {
         data-sidebar-position={settings.sidebarPosition}
         data-theme={settings.theme}
       >
-        <Background settings={settings} spaceId="normal" />
+        <Background settings={settings} />
         <header
           inert={settingsOpen}
           className="pointer-events-none fixed inset-x-0 top-0 z-40 flex h-16 items-center justify-end px-4 sm:px-5"
@@ -380,7 +347,6 @@ export default function App() {
                     {settings.showSearch && (
                       <div className="desktop-search pointer-events-none relative z-20 w-full flex justify-center [&>*]:pointer-events-auto">
                         <SearchBar
-                          spaceId="normal"
                           onManageEngines={() =>
                             openSettings('general', { expandSearchEngines: true })
                           }
@@ -395,16 +361,14 @@ export default function App() {
                     inert={!navigationVisible}
                   >
                     <NavigationPage
-                      spaceId="normal"
                       groupId={displayedGroup?.id}
                       ref={navigationRef}
                       active={navigationVisible && !settingsOpen}
                       groupTabs={groupTabs}
-                      showGrid={Boolean(displayedGroup)}
-                      onSelectGroup={openGroup}
+                      onSelectGroup={(group) => openGroup(group.id)}
                       onImportBookmarks={() => openSettings('data')}
                       onAddGroup={openAddGroup}
-                      onEditGroup={openEditGroup}
+                      onEditGroup={(group) => setGroupNameTarget({ item: group })}
                       onReorderGroup={reorderGroup}
                       onDeleteGroup={deleteGroup}
                     />
@@ -447,7 +411,7 @@ export default function App() {
               <SettingsPanel
                 initialTab={settingsTab}
                 expandSearchEngines={expandSearchEngines}
-                importGroupId={displayedGroup?.id}
+
                 ref={settingsRef}
                 onClose={closeSettings}
               />
@@ -479,7 +443,7 @@ export default function App() {
             description={t('messages.chooseAGroupToReceiveAllSitesAndFolders')}
             groups={deletionDestinations(state, groupToMove)}
             folders={[]}
-            initialGroupId={state.local.activeGroup.normal}
+            initialGroupId={state.local.activeGroup}
             allowFolders={false}
             destructive
             confirmLabel={t('messages.deleteAndMoveContents')}
@@ -488,8 +452,6 @@ export default function App() {
               if (!destination) throw new AppError('messages.theDestinationGroupDoesNotExist');
               await dispatch({
                 type: 'delete-group',
-                destinationSpaceId: 'normal',
-                spaceId: 'normal',
                 id: groupToMove.id,
                 destinationGroupId,
               });

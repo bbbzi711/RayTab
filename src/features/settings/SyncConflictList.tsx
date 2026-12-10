@@ -7,14 +7,6 @@ import { useRayTabStore } from '@/storage/store';
 import type { SyncConflict } from '@/sync/core/merge';
 import { SettingsSection } from './SettingsControls';
 
-export function isEncryptedConflict(conflict: SyncConflict) {
-  return (
-    conflict.id === 'private-space' ||
-    conflict.field === 'protected-group' ||
-    conflict.field === 'protected-settings'
-  );
-}
-
 const fieldLabels: Record<string, string> = {
   title: 'messages.name',
   name: 'messages.name',
@@ -23,8 +15,6 @@ const fieldLabels: Record<string, string> = {
   iconBackground: 'navigation.iconColor',
   location: 'navigation.location',
   order: 'settings.copyFields.order',
-  hidden: 'navigation.hideGroup',
-  manualIconFetchOnly: 'navigation.fetchIcon',
   cardSize: 'settings.copyFields.cardSize',
   iconSizeRatio: 'settings.copyFields.iconRatio',
   searchEngine: 'settings.search',
@@ -123,21 +113,14 @@ function summarize(
 export function SyncConflictList({
   conflicts,
   disabled,
-  needsMigration,
-  privateRestoreUnavailable,
   onResolve,
-  onSync,
 }: {
   conflicts: SyncConflict[];
   disabled: boolean;
-  needsMigration: boolean;
-  privateRestoreUnavailable: boolean;
   onResolve: (conflict: SyncConflict, choice: 'local' | 'remote') => void;
-  onSync: () => void;
 }) {
   const { t } = useTranslation();
-  const normal = useRayTabStore((store) => store.state?.spaces.normal);
-  const groupLabels = useRayTabStore((store) => store.state?.encryptedGroupIndex?.labels);
+  const normal = useRayTabStore((store) => store.state?.data);
   const names = useMemo(() => {
     const names = new Map<string, string>();
     for (const item of normal?.groups ?? []) names.set(item.id, item.name);
@@ -156,68 +139,37 @@ export function SyncConflictList({
           <div className="sync-conflicts">
             {items.map((item) => {
               const copy = item.applied === 'remote';
-              const encrypted = isEncryptedConflict(item);
-              let field = fieldLabel(item.field, t);
-              let name = names.get(item.id) ?? t('settings.copyFields.' + item.entity);
-              if (encrypted) {
-                name =
-                  item.field === 'protected-settings'
-                    ? t('settings.copyFields.encryptedSettings')
-                    : (groupLabels?.find((group) => group.id === item.id)?.name ??
-                      t('settings.privateSpace'));
-                field = '';
-              } else if (item.id === 'settings') {
-                name = t('settings.title');
-              }
+              const field = fieldLabel(item.field, t);
+              const name =
+                item.id === 'settings'
+                  ? t('settings.title')
+                  : (names.get(item.id) ?? t('settings.copyFields.' + item.entity));
               const title =
                 item.field === '*' || !field ? name : t('settings.copyTitle', { name, field });
-              const legacySpace = item.id === 'private-space';
-              let hint: string | undefined;
-              if (encrypted) {
-                if (needsMigration) hint = t('settings.legacyEncryptedConflict');
-                else if (legacySpace) hint = t('settings.legacySyncConflict');
-                else if (copy && privateRestoreUnavailable)
-                  hint = t('settings.unlockToRestoreCopy');
-              }
               return (
                 <div className="sync-conflict" role="group" aria-label={title} key={item.key}>
                   <strong className="wrap-anywhere">{title}</strong>
-                  {hint && <p className="wrap-anywhere text-xs text-muted-foreground">{hint}</p>}
-                  {!encrypted && <CandidateValues item={item} names={names} />}
-                  {legacySpace && !needsMigration && (
+                  <CandidateValues item={item} names={names} />
+                  <div className="settings-form-actions">
                     <Button
                       type="button"
                       variant="outline"
-                      className="justify-self-end"
                       size="form-action"
                       disabled={disabled}
-                      onClick={onSync}
+                      onClick={() => onResolve(item, 'local')}
                     >
-                      {t('settings.syncNow')}
+                      {t(copy ? 'settings.restoreLocalVersion' : 'settings.keepLocal')}
                     </Button>
-                  )}
-                  {!legacySpace && !(needsMigration && encrypted) && (
-                    <div className="settings-form-actions">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="form-action"
-                        disabled={disabled || (copy && encrypted && privateRestoreUnavailable)}
-                        onClick={() => onResolve(item, 'local')}
-                      >
-                        {t(copy ? 'settings.restoreLocalVersion' : 'settings.keepLocal')}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant={copy ? 'ghost' : 'outline'}
-                        size="form-action"
-                        disabled={disabled}
-                        onClick={() => onResolve(item, 'remote')}
-                      >
-                        {t(copy ? 'settings.dismissCopy' : 'settings.useRemote')}
-                      </Button>
-                    </div>
-                  )}
+                    <Button
+                      type="button"
+                      variant={copy ? 'ghost' : 'outline'}
+                      size="form-action"
+                      disabled={disabled}
+                      onClick={() => onResolve(item, 'remote')}
+                    >
+                      {t(copy ? 'settings.dismissCopy' : 'settings.useRemote')}
+                    </Button>
+                  </div>
                 </div>
               );
             })}

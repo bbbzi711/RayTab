@@ -25,7 +25,7 @@ import {
   type Site,
 } from '@/storage/model';
 import { startRayTabStore, useRayTabStore } from '@/storage/store';
-import { listGroupTabs } from '@/storage/group-privacy';
+import { listGroups } from '@/storage/model';
 import { AppError, errorMessage, storedErrorMessage } from '@/lib/errors';
 import { prepareImage } from '@/lib/images';
 import i18n from '@/locales';
@@ -75,12 +75,9 @@ export default function Popup() {
   const { t } = useTranslation();
   const error = useRayTabStore((store) => store.error);
   const state = useRayTabStore((store) => store.state);
-  const settings = state?.normalSettings;
-  const groups = useMemo(
-    () => (state ? listGroupTabs(state).filter((group) => group.spaceId === 'normal') : []),
-    [state],
-  );
-  const savedGroupId = state?.local.activeGroup.normal;
+  const settings = state?.settings;
+  const groups = useMemo(() => (state ? listGroups(state) : []), [state]);
+  const savedGroupId = state?.local.activeGroup;
   const activeGroupId = groups.find((group) => group.id === savedGroupId)?.id ?? groups[0]?.id;
   const dispatch = useRayTabStore((store) => store.dispatch);
   const refresh = useRayTabStore((store) => store.refresh);
@@ -165,12 +162,8 @@ export default function Popup() {
   const selectedGroup = groups.find((group) => group.id === selectedGroupId);
   const title = form.watch('title');
   const url = form.watch('url');
-  const canPrefetch =
-    selectedGroup?.spaceId === 'normal' &&
-    !selectedGroup.hidden &&
-    !state?.spaces.normal.groups.find((group) => group.id === selectedGroupId)?.manualIconFetchOnly;
   const previewUrl =
-    canPrefetch && !page.incognito && !saved && url === page.url && /^https?:\/\//i.test(url)
+    selectedGroup && !page.incognito && !saved && url === page.url && /^https?:\/\//i.test(url)
       ? url
       : undefined;
   useEffect(() => {
@@ -223,11 +216,7 @@ export default function Popup() {
       const group = groups.find((candidate) => candidate.id === location.groupId);
       if (!group) throw new AppError('messages.theDestinationGroupDoesNotExist');
       let draft = iconDraft.current;
-      const storedGroup = useRayTabStore
-        .getState()
-        .state?.spaces.normal.groups.find((item) => item.id === group.id);
-      if (!storedGroup) throw new AppError('messages.theDestinationGroupDoesNotExist');
-      if (withoutIcon || storedGroup.manualIconFetchOnly) {
+      if (withoutIcon) {
         draft = { url: data.url, icon: defaultSiteIcon, background: defaultSiteIconBackground };
       } else if (draft?.url !== data.url) {
         setIconFailure(undefined);
@@ -253,7 +242,6 @@ export default function Popup() {
       await dispatch(
         {
           type: 'save-site',
-          spaceId: group.spaceId,
           id: siteId.current,
           ...location,
           site: {
@@ -415,7 +403,7 @@ export default function Popup() {
                         >
                           {group.name}
                         </NativeSelectOption>
-                        {state.spaces.normal.folders
+                        {state.data.folders
                           .filter((folder) => folder.groupId === group.id)
                           .sort((a, b) => a.order - b.order)
                           .map((folder) => (

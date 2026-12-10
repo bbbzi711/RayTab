@@ -61,7 +61,6 @@
   --radius-panel: 22px;
   --ui-icon-compact: 14px;
   --ui-icon-action: 16px;
-  --ui-icon-rail: 18px;
   color-scheme: light;
   color: #f8fafc;
   background: #0b1020;
@@ -72,19 +71,15 @@
   --preferences-accent: #2563eb;
   --preferences-primary: #2563eb;
   --preferences-accent-foreground: #ffffff;
-  --preferences-canvas: #f2f5fa;
-  --preferences-dialog: #ffffff;
   --preferences-surface: #ffffff;
   --preferences-field: rgba(15, 23, 42, 0.045);
   --preferences-text: #0f172a;
   --preferences-muted: #5a6578;
   --preferences-line: rgba(15, 23, 42, 0.09);
   --preferences-selection: rgba(37, 99, 235, 0.1);
-  --preferences-icon: #475569;
   --preferences-switch-off: rgba(15, 23, 42, 0.18);
 
   --glass-drawer-surface: rgba(249, 251, 254, 0.84);
-  --glass-drawer-sidebar: rgba(238, 243, 250, 0.52);
   --glass-drawer-border: rgba(255, 255, 255, 0.86);
   --glass-drawer-highlight: rgba(255, 255, 255, 0.94);
   --glass-card-surface: rgba(255, 255, 255, 0.72);
@@ -93,12 +88,8 @@
   --glass-folder-surface: rgba(250, 252, 255, 0.78);
 
   --surface-popover: rgba(252, 253, 255, 0.88);
-  --surface-control: rgba(255, 255, 255, 0.82);
-  --surface-control-hover: rgba(255, 255, 255, 0.94);
-  --surface-border: var(--glass-drawer-border);
   --surface-divider: rgba(15, 23, 42, 0.085);
   --surface-text: var(--preferences-text);
-  --surface-muted: var(--preferences-muted);
   --surface-focus: var(--preferences-accent);
 
   /*
@@ -118,11 +109,6 @@
   --hud-pill-active: rgba(255, 255, 255, 0.24);
   --hud-pill-active-ring: rgba(255, 255, 255, 0.28);
   --hud-divider: rgba(255, 255, 255, 0.2);
-  --hud-add-surface: rgba(255, 255, 255, 0.13);
-  --hud-add-surface-hover: rgba(255, 255, 255, 0.22);
-  --hud-add-border: rgba(255, 255, 255, 0.3);
-  --hud-add-ink: rgba(255, 255, 255, 0.82);
-  --hud-glyph-filter: brightness(0) invert(1);
 
   /* Icon Surfaces */
   --icon-image-surface: rgba(255, 255, 255, 0.94);
@@ -140,7 +126,6 @@
   --search-border-focus: rgba(255, 255, 255, 0.46);
   --search-text: var(--hud-ink);
   --search-placeholder: var(--hud-ink-muted);
-  --search-action-hover: var(--hud-pill-hover);
   --search-shadow: var(--hud-shadow);
   --search-shadow-focus:
     0 18px 44px -10px rgba(0, 0, 0, 0.48), 0 0 0 1.5px var(--search-border-focus);
@@ -161,22 +146,10 @@
   --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Dialog & Segmented Controls */
-  --dialog-center-offset: 0px;
-  --dialog-surface: var(--glass-drawer-surface);
   --dialog-text: var(--preferences-text);
-  --dialog-muted: var(--preferences-muted);
-  --dialog-border: var(--glass-drawer-border);
-  --dialog-inner-border: var(--preferences-line);
-  --dialog-subtle-surface: var(--glass-card-surface);
-  --dialog-control-surface: var(--glass-field-surface);
-  --dialog-hover: var(--preferences-field);
-  --dialog-control-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
   --dialog-shadow:
     0 28px 72px -14px rgba(15, 23, 42, 0.24), 0 8px 24px rgba(15, 23, 42, 0.08),
     inset 0 1px 0 var(--glass-drawer-highlight);
-
-  --toolbar-surface: var(--hud-surface);
-  --toolbar-text: var(--hud-ink);
 
   --segmented-track: rgba(15, 23, 42, 0.06);
   --segmented-thumb: rgba(255, 255, 255, 0.96);
@@ -195,17 +168,13 @@
   --toast-error-border: rgba(239, 68, 68, 0.28);
   --scrollbar-thumb: rgba(15, 23, 42, 0.16);
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.3);
-  --vault-mark-bg: rgba(99, 102, 241, 0.12);
-  --vault-mark-border: rgba(99, 102, 241, 0.24);
-  --vault-mark-text: #4f46e5;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
 
 /* Bright Wallpaper or Explicit Light Theme -> Crystal Frosted Light Glass */
 :root[data-theme='light'],
-:root[data-backdrop-tone='light'],
-[data-hud-tone='light'] {
+:root[data-backdrop-tone='light'] {
   --hud-surface: rgba(255, 255, 255, 0.58);
   --hud-surface-hover: rgba(255, 255, 255, 0.74);
   --hud-surface-focus: rgba(255, 255, 255, 0.86);
@@ -218,11 +187,6 @@
   --hud-pill-active: rgba(15, 23, 42, 0.11);
   --hud-pill-active-ring: rgba(15, 23, 42, 0.09);
   --hud-divider: rgba(15, 23, 42, 0.12);
-  --hud-add-surface: rgba(15, 23, 42, 0.06);
-  --hud-add-surface-hover: rgba(15, 23, 42, 0.12);
-  --hud-add-border: rgba(15, 23, 42, 0.22);
-  --hud-add-ink: rgba(15, 23, 42, 0.68);
-  --hud-glyph-filter: none;
   --search-border-focus: rgba(37, 99, 235, 0.5);
   --search-shadow-focus:
     0 16px 38px -10px rgba(15, 23, 42, 0.18), 0 0 0 2px var(--search-border-focus);
@@ -236,9 +200,7 @@
 /* Panel, Dialog & HUD Theme Tokens — Dark */
 :root,
 :root[data-backdrop-tone='light'],
-:root[data-backdrop-tone='dark'],
-[data-hud-tone='light'],
-[data-hud-tone='dark'] {
+:root[data-backdrop-tone='dark'] {
   @variant dark {
     color-scheme: dark;
     --background: #10141f;
@@ -255,7 +217,6 @@
     --hud-pill-active: rgba(255, 255, 255, 0.18);
     --hud-pill-active-ring: rgba(255, 255, 255, 0.2);
     --hud-divider: rgba(255, 255, 255, 0.14);
-    --hud-glyph-filter: brightness(0) invert(1);
     --icon-image-surface: rgba(241, 245, 249, 0.91);
     --icon-folder-surface: rgba(18, 23, 38, 0.56);
     --icon-folder-border: rgba(255, 255, 255, 0.16);
@@ -266,19 +227,15 @@
     --preferences-accent: #60a5fa;
     --preferences-primary: #3b82f6;
     --preferences-accent-foreground: #ffffff;
-    --preferences-canvas: #0c1018;
-    --preferences-dialog: #151a26;
     --preferences-surface: #161b28;
     --preferences-field: rgba(255, 255, 255, 0.07);
     --preferences-text: #f1f5f9;
     --preferences-muted: #98a4b8;
     --preferences-line: rgba(255, 255, 255, 0.1);
     --preferences-selection: rgba(96, 165, 250, 0.18);
-    --preferences-icon: #98a4b8;
     --preferences-switch-off: rgba(255, 255, 255, 0.2);
 
     --glass-drawer-surface: rgba(16, 20, 31, 0.82);
-    --glass-drawer-sidebar: rgba(10, 13, 21, 0.44);
     --glass-drawer-border: rgba(255, 255, 255, 0.14);
     --glass-drawer-highlight: rgba(255, 255, 255, 0.13);
     --glass-card-surface: rgba(255, 255, 255, 0.055);
@@ -287,14 +244,11 @@
     --glass-folder-surface: rgba(18, 22, 36, 0.72);
 
     --surface-popover: rgba(20, 24, 38, 0.86);
-    --surface-control: rgba(255, 255, 255, 0.09);
-    --surface-control-hover: rgba(255, 255, 255, 0.15);
     --surface-divider: rgba(255, 255, 255, 0.1);
 
     --elevation-popover:
       0 24px 56px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.28),
       inset 0 1px 0 var(--glass-drawer-highlight);
-    --dialog-control-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
     --dialog-shadow:
       0 30px 84px rgba(0, 0, 0, 0.62), 0 8px 24px rgba(0, 0, 0, 0.34),
       inset 0 1px 0 var(--glass-drawer-highlight);
@@ -313,15 +267,11 @@
     --toast-error-border: rgba(248, 113, 113, 0.28);
     --scrollbar-thumb: rgba(255, 255, 255, 0.18);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
-    --vault-mark-bg: rgba(99, 102, 241, 0.18);
-    --vault-mark-border: rgba(129, 140, 248, 0.32);
-    --vault-mark-text: #a5b4fc;
   }
 }
 
 .ui-icon-compact,
-.ui-icon-action,
-.ui-icon-rail {
+.ui-icon-action {
   width: var(--ui-icon-size);
   height: var(--ui-icon-size);
   flex-shrink: 0;
@@ -332,20 +282,6 @@
 .ui-icon-action {
   --ui-icon-size: var(--ui-icon-action);
 }
-.ui-icon-rail {
-  --ui-icon-size: var(--ui-icon-rail);
-}
-
-[data-home-mode='navigation'] {
-  --dialog-center-offset: 0px;
-}
-
-@media (max-width: 640px) {
-  :root {
-    --dialog-center-offset: 0px;
-  }
-}
-
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
@@ -540,7 +476,6 @@
   --search-highlight: var(--hud-highlight);
   --search-text: var(--hud-ink);
   --search-placeholder: var(--hud-ink-muted);
-  --search-action-hover: var(--hud-pill-hover);
   --search-shadow: var(--hud-shadow);
   position: relative;
   display: flex;
@@ -573,10 +508,6 @@
     var(--search-shadow-focus);
   transform: translateY(-1px);
 }
-.search-shell .brand-icon-glyph--monochrome {
-  filter: var(--hud-glyph-filter);
-}
-
 /* Tooltip positioning wrappers must not intercept adjacent controls. Menus stay interactive. */
 [data-radix-popper-content-wrapper]:has(> [data-slot='tooltip-content']) {
   pointer-events: none;
@@ -791,16 +722,6 @@
   }
 }
 
-.vault-mark {
-  display: grid;
-  width: 58px;
-  height: 58px;
-  place-items: center;
-  border-radius: 18px;
-  background: var(--vault-mark-bg);
-  border: 1px solid var(--vault-mark-border);
-  color: var(--vault-mark-text);
-}
 .spin {
   animation: spin 0.8s linear infinite;
 }

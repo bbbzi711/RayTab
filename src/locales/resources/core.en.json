@@ -19,36 +19,20 @@
       "missingResource": "Required backup resource {{id}} is missing"
     },
     "sync": {
-      "privateConflictRequiresChoice": "Encrypted groups have conflicting changes. Choose which version to keep.",
       "conflictChanged": "This conflict changed. Refresh and try again.",
       "confirmDiscardLegacyConflicts": "The old connection still has pending conflicts. Choose the versions to keep, or save again and confirm that you want to discard them.",
       "invalidRemoteResponse": "The sync service returned an invalid response. Check the service and try again.",
       "invalidConflict": "This conflict could not be recognized. Existing data was not changed.",
-      "connectionSaveRollbackFailed": "The sync configuration could not be saved, and the previous session password could not be restored. Save the connection settings again before syncing.",
       "unauthorized": "WebDAV authentication failed (HTTP {{status}}, {{method}}). Check your username and password. Use an app password if your service requires one.",
       "forbidden": "The server forbids this operation (HTTP {{status}}, {{method}}). Check the target file or folder permissions, app authorization and service restrictions.",
       "webdavUrlRequired": "The WebDAV server URL is invalid. Edit the connection and paste the HTTPS URL provided by your cloud service. For Nutstore, use https://dav.jianguoyun.com/dav/.",
       "httpsRequired": "Sync requires an HTTPS URL. Edit the connection and try again.",
       "redirectBlocked": "The sync service requested a redirect. The request was stopped to protect credentials and backups. Edit the connection using the final HTTPS URL provided by the service.",
-      "protectedGroupConflict": "Encrypted groups have conflicting changes. Choose which version to keep.",
-      "resolveBeforeProtecting": "Review local copies or pending conflicts for these items in Settings → General before encrypting them."
+      "strongETagRequired": "The WebDAV server must provide a strong ETag to safely update the existing backup."
     },
     "remoteStatus": "The remote service returned {{status}}",
     "missingBackupResource": "Required backup resource {{id}} is missing",
     "invalidInput": "The input is invalid. Check it and try again."
-  },
-  "onboarding": {
-    "welcome": "Welcome to RayTab",
-    "title": "Build your starting point around the sites you use",
-    "description": "Add the places you visit every day. Layout, appearance, and sync can all be adjusted later in Settings.",
-    "action": "Open my home",
-    "quickTitle": "Get there quickly",
-    "quickDescription": "Keep sites, groups, folders, and search within easy reach.",
-    "organizeTitle": "Arrange it your way",
-    "organizeDescription": "Organize with groups and folders, then drag sites into place.",
-    "privacyTitle": "Keep control of your data",
-    "privacyDescription": "Data stays on this device by default. You can encrypt groups or turn on sync.",
-    "saving": "Saving…"
   },
   "clock": {
     "label": "Clock",
@@ -70,13 +54,5 @@
     "iconFetchFailed": "Could not fetch the website icon. Retry or add it with a text placeholder.",
     "addWithoutIcon": "Add with text placeholder",
     "fetchingIcon": "Fetching icon…"
-  },
-  "counts": {
-    "sites_one": "{{count}} site",
-    "sites_other": "{{count}} sites",
-    "folders_one": "{{count}} folder",
-    "folders_other": "{{count}} folders",
-    "selected_one": "{{count}} item selected",
-    "selected_other": "{{count}} items selected"
   }
 }

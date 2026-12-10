@@ -1,6 +1,7 @@
 import { AppError } from '@/lib/errors';
 import {
   normalizeUrl,
+  emptyGroup,
   defaultSiteIcon,
   defaultSiteIconBackground,
   siteSchema,
@@ -8,50 +9,33 @@ import {
   type RayState,
   type Site,
   type SpaceData,
-  type SpaceId,
   type SpaceSettings,
 } from './model';
 import type { BookmarkCandidate } from '@/features/import/bookmarks';
-import {
-  ensureSpaceGroup,
-  isPlaceholderGroup,
-  isUserGroup,
-  listGroupTabs,
-  transferGroup,
-} from './group-privacy';
-
 export type SiteInput = Pick<Site, 'title' | 'url' | 'icon' | 'iconBackground'>;
-type TransferDestination = { destinationSpaceId?: SpaceId };
 type Destination = { groupId: string; folderId: string | null };
 type UndoDeletion = Pick<Site, 'order' | 'createdAt'> & { deletionId: string };
 export type Command =
-  | { type: 'switch-space'; spaceId: SpaceId; groupId?: string }
   | { type: 'set-home-mode'; mode: RayState['local']['homeMode'] }
-  | { type: 'complete-onboarding' }
-  | { type: 'select-group'; spaceId: SpaceId; groupId: string }
-  | { type: 'set-group-hidden'; spaceId: SpaceId; groupId: string; hidden: boolean }
-  | { type: 'set-group-encrypted'; spaceId: SpaceId; groupId: string; encrypted: boolean }
-  | { type: 'move-group'; spaceId: SpaceId; id: string; beforeId?: string }
-  | { type: 'select-folder'; spaceId: SpaceId; groupId: string; folderId: string | null }
+  | { type: 'select-group'; groupId: string }
+  | { type: 'move-group'; id: string; beforeId?: string }
+  | { type: 'select-folder'; groupId: string; folderId: string | null }
   | {
       type: 'save-group';
-      spaceId: SpaceId;
       id: string;
       name: string;
       icon?: GroupIconName;
       expected?: number;
     }
-  | ({
+  | {
       type: 'delete-group';
-      spaceId: SpaceId;
       id: string;
       destinationGroupId: string;
-    } & TransferDestination)
-  | { type: 'remove-group'; spaceId: SpaceId; id: string; siteIds: string[]; folderIds: string[] }
+    }
+  | { type: 'remove-group'; id: string; siteIds: string[]; folderIds: string[] }
   | {
       type: 'save-folder';
       restore?: UndoDeletion & { siteIds: string[] };
-      spaceId: SpaceId;
       id: string;
       groupId: string;
       name: string;
@@ -59,7 +43,6 @@ export type Command =
     }
   | {
       type: 'create-folder-from-sites';
-      spaceId: SpaceId;
       folderId: string;
       name: string;
       targetSiteId: string;
@@ -67,7 +50,6 @@ export type Command =
     }
   | {
       type: 'delete-folder';
-      spaceId: SpaceId;
       id: string;
       expected?: number;
       deletionId?: string;
@@ -76,26 +58,22 @@ export type Command =
   | ({
       type: 'save-site';
       restore?: UndoDeletion;
-      spaceId: SpaceId;
       id: string;
       site: SiteInput;
       expected?: number;
     } & Destination)
-  | { type: 'delete-site'; spaceId: SpaceId; id: string; expected?: number; deletionId?: string }
-  | { type: 'delete-sites'; spaceId: SpaceId; ids: string[] }
-  | ({ type: 'move-sites'; spaceId: SpaceId; ids: string[] } & Destination & TransferDestination)
-  | ({ type: 'move-site'; spaceId: SpaceId; id: string; beforeId?: string } & Destination &
-      TransferDestination)
-  | ({
+  | { type: 'delete-site'; id: string; expected?: number; deletionId?: string }
+  | { type: 'delete-sites'; ids: string[] }
+  | ({ type: 'move-sites'; ids: string[] } & Destination)
+  | ({ type: 'move-site'; id: string; beforeId?: string } & Destination)
+  | {
       type: 'move-folder';
-      spaceId: SpaceId;
       id: string;
       groupId: string;
       beforeId?: string;
-    } & TransferDestination)
-  | { type: 'settings'; spaceId: SpaceId; patch: Partial<SpaceSettings> }
-  | { type: 'reset-private-setting'; keys: (keyof SpaceSettings)[] }
-  | { type: 'import-bookmarks'; spaceId: SpaceId; groupId: string; items: BookmarkCandidate[] };
+    }
+  | { type: 'settings'; patch: Partial<SpaceSettings> }
+  | { type: 'import-bookmarks'; groupId: string; items: BookmarkCandidate[] };
 
 const byOrder = (a: { order: number; id: string }, b: { order: number; id: string }) =>
   a.order - b.order || a.id.localeCompare(b.id);
@@ -103,7 +81,7 @@ function changed(current = 0) {
   return { updatedAt: Math.max(Date.now(), current + 1), changeId: crypto.randomUUID() };
 }
 function reorder(
-  items: { id: string; order: number; updatedAt?: number }[],
+  items: { id: string; order: number; updatedAt: number }[],
   movingId: string,
   beforeId?: string,
 ) {
@@ -118,7 +96,7 @@ function reorder(
   rest.forEach((item, order) => {
     if (item.order === order) return;
     item.order = order;
-    if (item.updatedAt !== undefined) Object.assign(item, changed(item.updatedAt));
+    Object.assign(item, changed(item.updatedAt));
   });
 }
 function ensureExpected(item: { updatedAt: number } | undefined, expected?: number) {
@@ -126,10 +104,7 @@ function ensureExpected(item: { updatedAt: number } | undefined, expected?: numb
     throw new AppError('messages.thisItemChangedInAnotherPageCloseTheEditorAndTryAgain');
 }
 function destination(space: SpaceData, target: Destination) {
-  if (
-    isPlaceholderGroup(target.groupId) ||
-    !space.groups.some((item) => item.id === target.groupId)
-  )
+  if (target.groupId === emptyGroup.id || !space.groups.some((item) => item.id === target.groupId))
     throw new AppError('messages.theDestinationGroupDoesNotExist');
   if (
     target.folderId !== null &&
@@ -153,119 +128,33 @@ function checkBefore(space: SpaceData, target: Destination, beforeId?: string) {
     throw new AppError('messages.theSortTargetIsNotInTheDestination');
 }
 
-// The two compatibility partitions share stable IDs. The source deletion lets an
-// offline peer retire its old copy on the next sync.
-function transferNavigationRecord(
-  source: SpaceData,
-  target: SpaceData,
-  ...record: ['site', Site] | ['folder', SpaceData['folders'][number]]
-) {
-  const [entity, item] = record;
-  if (
-    target.sites.some((entry) => entry.id === item.id) ||
-    target.folders.some((entry) => entry.id === item.id)
-  )
-    throw new AppError('navigation.encryptedGroupConflict');
-  if (entity === 'site') {
-    source.sites = source.sites.filter((site) => site.id !== item.id);
-    target.sites.push(item);
-  } else {
-    source.folders = source.folders.filter((folder) => folder.id !== item.id);
-    target.folders.push(item);
-  }
-  source.tombstones = source.tombstones.filter(
-    (entry) => entry.entity !== entity || entry.id !== item.id,
-  );
-  source.tombstones.push({
-    entity,
-    id: item.id,
-    deletedAt: item.updatedAt,
-    changeId: item.changeId,
-  });
-  target.tombstones = target.tombstones.filter(
-    (entry) => entry.entity !== entity || entry.id !== item.id,
-  );
-}
-
 export function applyCommand(state: RayState, command: Command) {
-  if (command.type === 'complete-onboarding') {
-    state.local.onboardingComplete = true;
-    return;
-  }
-  if (command.type === 'switch-space') {
-    if (command.spaceId === 'private' && state.privateSecurity.locked)
-      throw new AppError('messages.unlockThePrivateSpaceFirst');
-    if (command.groupId !== undefined)
-      applyCommand(state, {
-        type: 'select-group',
-        spaceId: command.spaceId,
-        groupId: command.groupId,
-      });
-    state.local.activeSpace = command.spaceId;
-    return;
-  }
   if (command.type === 'set-home-mode') {
     state.local.homeMode = command.mode;
     return;
   }
-  if (command.type === 'reset-private-setting') {
-    if (state.privateSecurity.locked) throw new AppError('messages.unlockThePrivateSpaceFirst');
-    for (const key of command.keys) delete state.privateSettingOverrides[key];
-    if (command.keys.includes('searchEngines')) delete state.privateSettingOverrides.searchEngine;
-    return;
-  }
-  const space = state.spaces[command.spaceId];
-  const targetSpaceId =
-    ('destinationSpaceId' in command && command.destinationSpaceId) || command.spaceId;
-  if (
-    state.privateSecurity.locked &&
-    (command.spaceId === 'private' || targetSpaceId === 'private')
-  )
-    throw new AppError('messages.unlockThePrivateSpaceFirst');
-  const targetSpace = state.spaces[targetSpaceId];
-  if (command.type === 'set-group-hidden') {
-    const group = space.groups.find((item) => item.id === command.groupId);
-    if (!group) throw new AppError('messages.theDestinationGroupDoesNotExist');
-    Object.assign(group, { hidden: command.hidden, ...changed(group.updatedAt) });
-    return;
-  }
-  if (command.type === 'set-group-encrypted') {
-    if (!state.privateSecurity.protected || state.privateSecurity.locked)
-      throw new AppError('messages.unlockThePrivateSpaceFirst');
-    const destinationId = command.encrypted ? 'private' : 'normal';
-    if (command.spaceId !== destinationId) transferGroup(state, command, destinationId);
-    return;
-  }
+  const space = state.data;
   const tombstone = (entity: 'group' | 'folder' | 'site', id: string, deletionId?: string) => {
     const { updatedAt, changeId } = changed();
     space.tombstones.push({ id, entity, deletedAt: updatedAt, changeId: deletionId ?? changeId });
   };
   if (command.type === 'select-group') {
     destination(space, { groupId: command.groupId, folderId: null });
-    state.local.activeGroup[command.spaceId] = command.groupId;
-    state.local.selectedFolder[command.spaceId] = {};
+    state.local.activeGroup = command.groupId;
+    state.local.selectedFolder = {};
     return;
   }
   if (command.type === 'select-folder') {
     destination(space, command);
-    state.local.selectedFolder[command.spaceId][command.groupId] = command.folderId;
+    state.local.selectedFolder[command.groupId] = command.folderId;
     return;
   }
   if (command.type === 'settings') {
-    Object.assign(
-      command.spaceId === 'normal' ? state.normalSettings : state.privateSettingOverrides,
-      command.patch,
-    );
+    Object.assign(state.settings, command.patch);
     return;
   }
   if (command.type === 'move-group') {
-    const ordinaryGroups = state.spaces.normal.groups.filter((item) =>
-      isUserGroup(state, 'normal', item),
-    );
-    const protectedGroups = state.privateSecurity.locked
-      ? (state.encryptedGroupIndex?.labels ?? [])
-      : state.spaces.private.groups.filter((item) => isUserGroup(state, 'private', item));
-    reorder([...ordinaryGroups, ...protectedGroups], command.id, command.beforeId);
+    reorder(space.groups, command.id, command.beforeId);
     return;
   }
   let deletedAt: number | undefined;
@@ -306,15 +195,18 @@ export function applyCommand(state: RayState, command: Command) {
           Math.max(
             -1,
             ...(command.type === 'save-group'
-              ? listGroupTabs(state)
+              ? space.groups
               : containerItems(space, { groupId: command.groupId, folderId: null })
             ).map((item) => item.order),
           ) + 1,
         createdAt: Date.now(),
         ...changed(deletedAt),
       };
-      if (command.type === 'save-group') space.groups.push(record);
-      else {
+      if (command.type === 'save-group') {
+        space.groups = space.groups.filter((group) => group.id !== emptyGroup.id);
+        space.groups.push(record);
+        if (state.local.activeGroup === emptyGroup.id) state.local.activeGroup = record.id;
+      } else {
         const folder = { ...record, groupId: command.groupId };
         space.folders.push(folder);
         if (command.restore) {
@@ -331,7 +223,6 @@ export function applyCommand(state: RayState, command: Command) {
           reorder([...remaining, folder], folder.id, before?.id);
           applyCommand(state, {
             type: 'move-sites',
-            spaceId: command.spaceId,
             ...root,
             folderId: folder.id,
             ids: space.sites
@@ -362,58 +253,38 @@ export function applyCommand(state: RayState, command: Command) {
     space.folders = space.folders.filter((folder) => folder.groupId !== command.id);
     space.groups = space.groups.filter((group) => group.id !== command.id);
     tombstone('group', command.id);
-    const fallback = ensureSpaceGroup(state, command.spaceId);
-    if (state.local.activeGroup[command.spaceId] === command.id)
-      state.local.activeGroup[command.spaceId] = fallback.id;
-    if (
-      command.spaceId === 'private' &&
-      state.local.activeSpace === 'private' &&
-      !isUserGroup(state, 'private', fallback)
-    )
-      state.local.activeSpace = 'normal';
-    delete state.local.selectedFolder[command.spaceId][command.id];
+    if (!space.groups.length) space.groups.push({ ...emptyGroup });
+    if (state.local.activeGroup === command.id) state.local.activeGroup = space.groups[0].id;
+    delete state.local.selectedFolder[command.id];
     return;
   }
   if (command.type === 'delete-group') {
-    if (space === targetSpace && space.groups.length === 1)
-      throw new AppError('messages.keepAtLeastOneGroup');
+    if (space.groups.length === 1) throw new AppError('messages.keepAtLeastOneGroup');
     if (command.id === command.destinationGroupId)
       throw new AppError('messages.chooseAnotherGroupToReceiveTheContents');
     destination(space, { groupId: command.id, folderId: null });
-    destination(targetSpace, { groupId: command.destinationGroupId, folderId: null });
+    destination(space, { groupId: command.destinationGroupId, folderId: null });
     for (const item of containerItems(space, { groupId: command.id, folderId: null }).sort(byOrder))
       applyCommand(
         state,
         'folderId' in item
           ? {
               type: 'move-site',
-              spaceId: command.spaceId,
               id: item.id,
-              destinationSpaceId: targetSpaceId,
               groupId: command.destinationGroupId,
               folderId: null,
             }
           : {
               type: 'move-folder',
-              spaceId: command.spaceId,
               id: item.id,
-              destinationSpaceId: targetSpaceId,
               groupId: command.destinationGroupId,
             },
       );
     space.groups = space.groups.filter((item) => item.id !== command.id);
     tombstone('group', command.id);
-    if (state.local.activeGroup[command.spaceId] === command.id) {
-      state.local.activeGroup[command.spaceId] =
-        space === targetSpace
-          ? command.destinationGroupId
-          : ensureSpaceGroup(state, command.spaceId).id;
-      if (state.local.activeSpace === command.spaceId) {
-        state.local.activeSpace = targetSpaceId;
-        state.local.activeGroup[targetSpaceId] = command.destinationGroupId;
-      }
-    }
-    delete state.local.selectedFolder[command.spaceId][command.id];
+    if (state.local.activeGroup === command.id)
+      state.local.activeGroup = command.destinationGroupId;
+    delete state.local.selectedFolder[command.id];
     return;
   }
   if (command.type === 'create-folder-from-sites') {
@@ -443,7 +314,7 @@ export function applyCommand(state: RayState, command: Command) {
     [target, dragged].forEach((site, order) =>
       Object.assign(site, { folderId, order, ...changed(site.updatedAt) }),
     );
-    state.local.selectedFolder[command.spaceId][target.groupId] = folderId;
+    state.local.selectedFolder[target.groupId] = folderId;
     return;
   }
   if (command.type === 'delete-folder') {
@@ -460,15 +331,14 @@ export function applyCommand(state: RayState, command: Command) {
     for (const site of children)
       applyCommand(state, {
         type: 'move-site',
-        spaceId: command.spaceId,
         id: site.id,
         groupId: folder.groupId,
         folderId: null,
         beforeId: folder.id,
       });
     space.folders = space.folders.filter((item) => item.id !== folder.id);
-    if (state.local.selectedFolder[command.spaceId][folder.groupId] === folder.id)
-      state.local.selectedFolder[command.spaceId][folder.groupId] = null;
+    if (state.local.selectedFolder[folder.groupId] === folder.id)
+      state.local.selectedFolder[folder.groupId] = null;
     tombstone('folder', folder.id, command.deletionId);
     return;
   }
@@ -520,7 +390,7 @@ export function applyCommand(state: RayState, command: Command) {
   }
   if (command.type === 'move-sites') {
     const ids = [...new Set(command.ids)];
-    destination(targetSpace, command);
+    destination(space, command);
     if (ids.some((id) => !space.sites.some((item) => item.id === id)))
       throw new AppError('messages.theSiteDoesNotExist');
     for (const id of space.sites
@@ -529,48 +399,40 @@ export function applyCommand(state: RayState, command: Command) {
       .map((item) => item.id))
       applyCommand(state, {
         type: 'move-site',
-        spaceId: command.spaceId,
         id,
-        destinationSpaceId: targetSpaceId,
         groupId: command.groupId,
         folderId: command.folderId,
       });
     return;
   }
   if (command.type === 'move-site') {
-    destination(targetSpace, command);
+    destination(space, command);
     const item = space.sites.find((entry) => entry.id === command.id);
     if (!item) throw new AppError('messages.theSiteDoesNotExist');
     if (command.beforeId === command.id && at(item, command)) return;
-    checkBefore(targetSpace, command, command.beforeId);
+    checkBefore(space, command, command.beforeId);
     Object.assign(item, {
       groupId: command.groupId,
       folderId: command.folderId,
       ...changed(item.updatedAt),
     });
-    if (space !== targetSpace) transferNavigationRecord(space, targetSpace, 'site', item);
-    reorder(containerItems(targetSpace, command), item.id, command.beforeId);
+    reorder(containerItems(space, command), item.id, command.beforeId);
     return;
   }
   if (command.type === 'move-folder') {
     const item = space.folders.find((entry) => entry.id === command.id);
     if (!item) throw new AppError('messages.theFolderDoesNotExist');
-    destination(targetSpace, { groupId: command.groupId, folderId: null });
+    destination(space, { groupId: command.groupId, folderId: null });
     if (command.beforeId === command.id && item.groupId === command.groupId) return;
-    checkBefore(targetSpace, { groupId: command.groupId, folderId: null }, command.beforeId);
-    if (
-      state.local.selectedFolder[command.spaceId][item.groupId] === item.id &&
-      item.groupId !== command.groupId
-    )
-      state.local.selectedFolder[command.spaceId][item.groupId] = null;
+    checkBefore(space, { groupId: command.groupId, folderId: null }, command.beforeId);
+    if (state.local.selectedFolder[item.groupId] === item.id && item.groupId !== command.groupId)
+      state.local.selectedFolder[item.groupId] = null;
     Object.assign(item, { groupId: command.groupId, ...changed(item.updatedAt) });
-    if (space !== targetSpace) transferNavigationRecord(space, targetSpace, 'folder', item);
     for (const site of space.sites.filter((entry) => entry.folderId === item.id)) {
       Object.assign(site, { groupId: command.groupId, ...changed(site.updatedAt) });
-      if (space !== targetSpace) transferNavigationRecord(space, targetSpace, 'site', site);
     }
     reorder(
-      containerItems(targetSpace, { groupId: command.groupId, folderId: null }),
+      containerItems(space, { groupId: command.groupId, folderId: null }),
       item.id,
       command.beforeId,
     );
@@ -605,7 +467,6 @@ export function applyCommand(state: RayState, command: Command) {
     }
     applyCommand(state, {
       type: 'save-site',
-      spaceId: command.spaceId,
       id: crypto.randomUUID(),
       groupId: command.groupId,
       folderId,

@@ -1,6 +1,15 @@
 import { z } from '@/lib/zod';
 import { AppError } from '@/lib/errors';
-import { defaultSettings, groupSchema, rayStateSchema, siteSchema, spaceDataSchema } from './model';
+import {
+  emptyGroup,
+  folderSchema,
+  tombstoneSchema,
+  defaultSettings,
+  groupSchema,
+  rayStateSchema,
+  siteSchema,
+  spaceDataSchema,
+} from './model';
 
 // Only the published local v2/v3/v4 formats enter through this conversion boundary.
 const legacySiteSchema = siteSchema.omit({ icon: true, iconBackground: true }).extend({
@@ -73,111 +82,131 @@ export function upgradeLocalSpace(value: unknown) {
   });
 }
 
-export function upgradeSettings(value: unknown, fullSettings = false) {
+export function upgradeSettings(value: unknown) {
   const settings = z.record(z.string(), z.unknown()).parse(value);
   const { showCategories, showGroups, iconSize, ...rest } = settings;
-  const radius = fullSettings ? { iconRadius: defaultSettings.iconRadius } : {};
-  if (iconSize === undefined) return { ...radius, ...rest };
+  const defaults = { iconRadius: defaultSettings.iconRadius };
+  if (iconSize === undefined) return { ...defaults, ...rest };
 
   const pixels = z.number().int().min(44).max(80).parse(iconSize);
   const cardSize = Math.max(defaultSettings.cardSize, Math.ceil(pixels / 0.65));
   return {
-    ...(fullSettings && {
-      sidebarMode: defaultSettings.sidebarMode,
-      sidebarPosition: defaultSettings.sidebarPosition,
-    }),
-    ...radius,
+    sidebarMode: defaultSettings.sidebarMode,
+    sidebarPosition: defaultSettings.sidebarPosition,
+    ...defaults,
     ...rest,
     cardSize,
     iconSizeRatio: pixels / cardSize,
   };
 }
 
-export function hasRetiredAppearanceSettings(value: unknown) {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    ('showCardBackground' in value ||
-      'cardOpacity' in value ||
-      'navigationCollapsed' in value ||
-      'showGroups' in value)
+// Both local v6 catalogs and portable backups store children with their group.
+export const groupContentsSchema = z
+  .object({
+    group: groupSchema,
+    folders: spaceDataSchema.shape.folders,
+    sites: spaceDataSchema.shape.sites,
+  })
+  .refine(
+    ({ group, folders, sites }) =>
+      [...folders, ...sites].every((item) => item.groupId === group.id),
+    'errors.model.missingSiteGroup',
   );
+
+export function unpackGroups(groups: z.infer<typeof groupContentsSchema>[], tombstones: unknown) {
+  return spaceDataSchema.parse({
+    groups: groups.length ? groups.map((entry) => entry.group) : [{ ...emptyGroup }],
+    folders: groups.flatMap((entry) => entry.folders),
+    sites: groups.flatMap((entry) => entry.sites),
+    tombstones,
+  });
 }
 
-export function hasRetiredIconDisplay(space: unknown) {
-  return (
-    typeof space === 'object' &&
-    space !== null &&
-    'sites' in space &&
-    Array.isArray(space.sites) &&
-    space.sites.some(
-      (site: unknown) =>
-        typeof site === 'object' &&
-        site !== null &&
-        (('icon' in site &&
-          typeof site.icon === 'object' &&
-          site.icon !== null &&
-          'display' in site.icon) ||
-          ('iconBackground' in site &&
-            typeof site.iconBackground === 'object' &&
-            site.iconBackground !== null &&
-            'mode' in site.iconBackground &&
-            site.iconBackground.mode === 'transparent')),
-    )
-  );
-}
+const legacyCatalog = z.object({
+  revision: z.number().int().nonnegative(),
+  groups: z.array(
+    z.union([
+      z.object({ storage: z.literal('vault') }),
+      z.object({ storage: z.literal('plain'), legacyPrivate: z.literal(true) }),
+      groupContentsSchema.safeExtend({
+        storage: z.literal('plain'),
+        legacyPrivate: z.undefined().optional(),
+      }),
+    ]),
+  ),
+  settings: z.unknown(),
+  tombstones: z.array(tombstoneSchema.extend({ legacyPrivate: z.literal(true).optional() })),
+  local: z.object({
+    groupId: groupSchema.shape.id,
+    homeMode: rayStateSchema.shape.local.shape.homeMode,
+    folders: z.array(
+      z.object({
+        groupId: groupSchema.shape.id,
+        folderId: folderSchema.shape.id.nullable(),
+        legacyPrivate: z.literal(true).optional(),
+      }),
+    ),
+    legacyPrivateSelection: z.literal(true).optional(),
+  }),
+});
 
 export function upgradeLocalState(value: unknown) {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('schemaVersion' in value) ||
-    ![2, 3, 4].includes(Number(value.schemaVersion))
-  ) {
-    const current = rayStateSchema.parse(value);
-    if (
-      typeof value === 'object' &&
-      value !== null &&
-      (('normalSettings' in value && hasRetiredAppearanceSettings(value.normalSettings)) ||
-        ('privateSettingOverrides' in value &&
-          hasRetiredAppearanceSettings(value.privateSettingOverrides)) ||
-        ('spaces' in value &&
-          typeof value.spaces === 'object' &&
-          value.spaces !== null &&
-          (('normal' in value.spaces && hasRetiredIconDisplay(value.spaces.normal)) ||
-            ('private' in value.spaces && hasRetiredIconDisplay(value.spaces.private)))))
-    )
-      current.revision++;
-    return current;
+  const { schemaVersion } = z.object({ schemaVersion: z.number().int() }).parse(value);
+  if (schemaVersion === 6) {
+    const catalog = legacyCatalog.parse(value);
+    const data = unpackGroups(
+      catalog.groups.flatMap((entry) => ('group' in entry ? [entry] : [])),
+      catalog.tombstones.filter((entry) => !entry.legacyPrivate),
+    );
+    const { groupId, folders, homeMode, legacyPrivateSelection } = catalog.local;
+    return rayStateSchema.parse({
+      schemaVersion: 7,
+      revision: catalog.revision + 1,
+      data,
+      settings: catalog.settings,
+      local: {
+        activeGroup:
+          !legacyPrivateSelection && data.groups.some((group) => group.id === groupId)
+            ? groupId
+            : data.groups[0].id,
+        selectedFolder: Object.fromEntries(
+          folders
+            .filter((entry) => !entry.legacyPrivate)
+            .map((entry) => [entry.groupId, entry.folderId]),
+        ),
+        homeMode,
+      },
+    });
   }
   const old = z
     .object({
-      schemaVersion: z.union([z.literal(2), z.literal(3), z.literal(4)]),
+      schemaVersion: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
       revision: z.number().int().nonnegative(),
-      spaces: z.object({ normal: z.unknown(), private: z.unknown() }),
+      spaces: z.object({ normal: z.unknown() }),
       normalSettings: z.unknown(),
-      privateSettingOverrides: z.unknown(),
-      local: z.record(z.string(), z.unknown()),
+      local: z.object({
+        activeDesktop: z.object({ normal: groupSchema.shape.id }).optional(),
+        activeGroup: z.object({ normal: groupSchema.shape.id }).optional(),
+        selectedFolder: z
+          .object({ normal: rayStateSchema.shape.local.shape.selectedFolder })
+          .optional(),
+        homeMode: rayStateSchema.shape.local.shape.homeMode,
+      }),
     })
-    .passthrough()
     .parse(value);
   return rayStateSchema.parse({
-    ...old,
-    schemaVersion: 5,
+    schemaVersion: 7,
     revision: old.revision + 1,
-    normalSettings: upgradeSettings(old.normalSettings, true),
-    privateSettingOverrides: upgradeSettings(old.privateSettingOverrides),
-    spaces: {
-      normal: upgradeLocalSpace(old.spaces.normal),
-      private: upgradeLocalSpace(old.spaces.private),
+    data:
+      old.schemaVersion === 5
+        ? spaceDataSchema.parse(old.spaces.normal)
+        : upgradeLocalSpace(old.spaces.normal),
+    settings: old.schemaVersion === 5 ? old.normalSettings : upgradeSettings(old.normalSettings),
+    local: {
+      activeGroup:
+        old.schemaVersion === 2 ? old.local.activeDesktop?.normal : old.local.activeGroup?.normal,
+      selectedFolder: old.schemaVersion === 2 ? {} : old.local.selectedFolder?.normal,
+      homeMode: old.local.homeMode,
     },
-    local:
-      old.schemaVersion === 2
-        ? {
-            ...old.local,
-            activeGroup: old.local.activeDesktop,
-            selectedFolder: { normal: {}, private: {} },
-          }
-        : old.local,
   });
 }

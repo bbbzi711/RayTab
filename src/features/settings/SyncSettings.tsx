@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from '@/lib/zod';
@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Settings2 } from 'lucide-react';
 import { DataSettings } from './DataSettings';
-import { SyncConflictList, isEncryptedConflict } from './SyncConflictList';
+import { SyncConflictList } from './SyncConflictList';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useConfirm } from '@/components/ui/confirm-dialog';
@@ -41,39 +41,22 @@ const emptyDraft = {
   username: '',
   password: '',
   automatic: false,
-  includePrivate: false,
-  privatePassword: '',
 };
-export const createSyncDraftSchema = (privateLocked: boolean, privateProtected = privateLocked) =>
-  z
-    .object({
-      url: z.string().trim(),
-      username: z.string(),
-      password: z.string(),
-      automatic: z.boolean(),
-      includePrivate: z.boolean(),
-      privatePassword: z.string(),
-    })
-    .superRefine((draft, ctx) => {
-      try {
-        resolveWebDavFileUrl(draft.url);
-      } catch {
-        ctx.addIssue({ code: 'custom', path: ['url'], message: 'settings.syncInvalidUrl' });
-      }
-      if (draft.includePrivate && privateProtected && privateLocked)
-        ctx.addIssue({
-          code: 'custom',
-          path: ['privatePassword'],
-          message: 'settings.unlockPrivateForSync',
-        });
-      else if (draft.includePrivate && draft.privatePassword.length < 6)
-        ctx.addIssue({
-          code: 'custom',
-          path: ['privatePassword'],
-          message: 'settings.passwordLength',
-        });
-    });
-type SyncDraft = z.infer<ReturnType<typeof createSyncDraftSchema>>;
+const syncDraftSchema = z
+  .object({
+    url: z.string().trim(),
+    username: z.string(),
+    password: z.string(),
+    automatic: z.boolean(),
+  })
+  .superRefine((draft, ctx) => {
+    try {
+      resolveWebDavFileUrl(draft.url);
+    } catch {
+      ctx.addIssue({ code: 'custom', path: ['url'], message: 'settings.syncInvalidUrl' });
+    }
+  });
+type SyncDraft = z.infer<typeof syncDraftSchema>;
 function draftFromConfig(config?: SyncConfig): SyncDraft {
   if (!config) return { ...emptyDraft };
   return {
@@ -81,8 +64,6 @@ function draftFromConfig(config?: SyncConfig): SyncDraft {
     username: config.connection.username,
     password: config.connection.password,
     automatic: config.automatic,
-    includePrivate: config.includePrivate,
-    privatePassword: config.privatePassword ?? '',
   };
 }
 const actionSchema = z.object({
@@ -90,15 +71,7 @@ const actionSchema = z.object({
   choice: z.enum(['local', 'remote']),
   conflict: z.custom<SyncConflict>().optional(),
 });
-export function SyncSettings({
-  report,
-  localBusy,
-  importGroupId,
-}: {
-  report: DraftReporter;
-  localBusy: boolean;
-  importGroupId?: string;
-}) {
+export function SyncSettings({ report, localBusy }: { report: DraftReporter; localBusy: boolean }) {
   const { t, i18n } = useTranslation();
   const refresh = useRayTabStore((store) => store.refresh);
   const available =
@@ -123,10 +96,8 @@ export function SyncSettings({
   const copyKeys = status.conflicts.filter((item) => item.applied).map((item) => item.key);
   const recoveryGroupName = useRayTabStore(
     (store) =>
-      store.state?.spaces.normal.groups.find((group) => group.id === status.recovery?.groupId)
-        ?.name,
+      store.state?.data.groups.find((group) => group.id === status.recovery?.groupId)?.name,
   );
-  const syncDraftSchema = useMemo(() => createSyncDraftSchema(false, false), []);
   const form = useForm<SyncDraft>({
     resolver: zodResolver(syncDraftSchema),
     defaultValues: emptyDraft,
@@ -221,12 +192,11 @@ export function SyncSettings({
     conflict?: SyncConflict,
     choice: 'local' | 'remote' = 'local',
   ) => {
-    const resolveLocally =
-      needsWebDavMigration && operation === 'resolve' && conflict && !isEncryptedConflict(conflict);
+    const resolveLocally = needsWebDavMigration && operation === 'resolve' && conflict;
     if (formDisabled || (!resolveLocally && (isDirty || !connectionInfo))) return;
     const expected =
       connectionInfo && (operation === 'push' || operation === 'pull')
-        ? { target: connectionInfo.target, includePrivate: false }
+        ? connectionInfo.target
         : undefined;
     actions.setValue('operation', operation);
     actions.setValue('conflict', conflict);
@@ -495,16 +465,10 @@ export function SyncSettings({
                       {
                         connection,
                         automatic: draft.automatic,
-                        includePrivate: false,
-                        privatePassword: undefined,
                       },
                       { discardLegacyConflicts, discardCopyKeys: copyKeys },
                     );
-                    form.reset({
-                      ...draft,
-                      includePrivate: false,
-                      privatePassword: '',
-                    });
+                    form.reset(draft);
                     setConnectionInfo({
                       target: syncTarget(connection),
                       automatic: draft.automatic,
@@ -605,17 +569,13 @@ export function SyncSettings({
         <SyncConflictList
           conflicts={status.conflicts}
           disabled={formDisabled || (isDirty && !needsWebDavMigration)}
-          needsMigration={needsWebDavMigration}
-          privateRestoreUnavailable={false}
           onResolve={(conflict, choice) => run('resolve', conflict, choice)}
-          onSync={() => run('auto')}
         />
       )}
       <fieldset className="min-w-0" disabled={busy || localBusy}>
         <DataSettings
           report={report}
           disabled={busy || localBusy}
-          importGroupId={importGroupId}
           cloudRestore={{
             available: connected && !loading && !isDirty && !loadFailure,
             run: () => run('pull'),

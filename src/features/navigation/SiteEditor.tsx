@@ -35,11 +35,10 @@ import {
   defaultSiteIconBackground,
   siteIconBackgroundSchema,
   normalizeUrl,
+  type Group,
   type Folder,
   type Site,
-  type SpaceId,
 } from '@/storage/model';
-import type { GroupTab } from '@/storage/group-privacy';
 import { DestinationSelect } from './NavigationDialogs';
 import { SiteIcon } from './SiteIcon';
 import { siteEditorSchema } from './navigation-form-schemas';
@@ -76,30 +75,22 @@ const resourceField = (source: ImageSource) =>
 
 export type SiteEditorProps = {
   site?: Site;
-  spaceId: SpaceId;
+
   groupId: string;
   folderId: string | null;
-  groups?: GroupTab[];
-  folders?: Folder[];
+  groups: Group[];
+  folders: Folder[];
   onClose: () => void;
 };
 
 let lastSave = 0;
 let savedCount = 0;
-export function SiteEditor({
-  site,
-  spaceId,
-  groupId,
-  folderId,
-  groups,
-  folders = [],
-  onClose,
-}: SiteEditorProps) {
+export function SiteEditor({ site, groupId, folderId, groups, folders, onClose }: SiteEditorProps) {
   const { t } = useTranslation();
   const dialog = useDialogExit(onClose);
   const id = useId();
   const dispatch = useRayTabStore((store) => store.dispatch);
-  const settings = useRayTabStore(useShallow((store) => selectEffectiveSettings(store, 'normal')))!;
+  const settings = useRayTabStore(useShallow(selectEffectiveSettings))!;
   const initialDestination = useRef({
     groupId: site?.groupId ?? groupId,
     folderId: site ? site.folderId : folderId,
@@ -258,13 +249,7 @@ export function SiteEditor({
   };
   const shouldAutoFetch = () => {
     const requestedUrl = form.getValues('url');
-    const targetSpace = groups?.find((item) => item.id === destination.groupId)?.spaceId ?? spaceId;
-    const group = useRayTabStore
-      .getState()
-      .state?.spaces[targetSpace].groups.find((item) => item.id === destination.groupId);
     return (
-      targetSpace === 'normal' &&
-      Boolean(group && !group.manualIconFetchOnly) &&
       form.getValues('iconType') === 'auto' &&
       Boolean(requestedUrl.trim()) &&
       automaticAttempt.current !== requestedUrl &&
@@ -418,9 +403,6 @@ export function SiteEditor({
               ? await prepareImage(image.blob, 'icon')
               : undefined;
           if (!active.current) return;
-          const destinationGroup = groups?.find((item) => item.id === destination.groupId);
-          const targetSpaceId = destinationGroup?.spaceId ?? spaceId;
-          if (!active.current) return;
           const siteId = site?.id ?? crypto.randomUUID();
           const sitePayload = {
             title: data.title,
@@ -429,40 +411,16 @@ export function SiteEditor({
             iconBackground: data.iconBackground,
           };
           const assets = prepared ? new Map([[prepared.id, prepared.blob]]) : undefined;
-          if (site && targetSpaceId !== spaceId) {
-            await dispatch(
-              {
-                type: 'save-site',
-                spaceId,
-                id: siteId,
-                expected: site.updatedAt,
-                groupId: site.groupId,
-                folderId: site.folderId,
-                site: sitePayload,
-              },
-              assets,
-            );
-            await dispatch({
-              type: 'move-site',
-              spaceId,
-              destinationSpaceId: targetSpaceId,
+          await dispatch(
+            {
+              type: 'save-site',
               id: siteId,
-              groupId: destination.groupId,
-              folderId: destination.folderId,
-            });
-          } else {
-            await dispatch(
-              {
-                type: 'save-site',
-                spaceId: targetSpaceId,
-                id: siteId,
-                expected: site?.updatedAt,
-                ...destination,
-                site: sitePayload,
-              },
-              assets,
-            );
-          }
+              expected: site?.updatedAt,
+              ...destination,
+              site: sitePayload,
+            },
+            assets,
+          );
           if (active.current) {
             const now = performance.now();
             savedCount = now - lastSave < 2000 ? savedCount + 1 : 1;
@@ -756,7 +714,7 @@ export function SiteEditor({
                   role="group"
                   aria-label={t('navigation.iconSection')}
                 >
-                  {groups && groups.length > 0 && (
+                  {groups.length > 0 && (
                     <div className="site-edit-field">
                       <Label htmlFor={`${id}-location`}>{t('messages.saveTo')}</Label>
                       <DestinationSelect

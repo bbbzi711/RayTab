@@ -53,8 +53,7 @@ import {
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent } from '@/components/ui/context-menu';
 import { selectEffectiveSettings, useRayTabStore } from '@/storage/store';
 import type { Command } from '@/storage/operations';
-import type { GroupTab } from '@/storage/group-privacy';
-import { type Site, type Folder, type SpaceId } from '@/storage/model';
+import type { Group, Site, Folder } from '@/storage/model';
 import { groupIcons } from './group-icons';
 import { SiteIcon } from './SiteIcon';
 import { cn } from '@/lib/utils';
@@ -76,17 +75,15 @@ export type NavigationHandle = {
 };
 
 export interface NavigationPageProps {
-  spaceId: 'normal' | 'private';
   groupId?: string;
   active: boolean;
-  groupTabs: GroupTab[];
-  showGrid: boolean;
-  onSelectGroup: (group?: GroupTab) => void;
+  groupTabs: Group[];
+  onSelectGroup: (group: Group) => void;
   onImportBookmarks: () => void;
-  onReorderGroup: (group: GroupTab, beforeId?: string) => void;
+  onReorderGroup: (group: Group, beforeId?: string) => void;
   onAddGroup: (anchor: HTMLElement) => void;
-  onEditGroup: (group: GroupTab) => void;
-  onDeleteGroup: (group: GroupTab) => void;
+  onEditGroup: (group: Group) => void;
+  onDeleteGroup: (group: Group) => void;
   ref?: Ref<NavigationHandle>;
 }
 
@@ -99,12 +96,10 @@ type ActiveDrag = (NavigationDrag | { type: 'group'; id: string }) & { pointer: 
 type RootItem = { kind: 'folder'; folder: Folder } | { kind: 'site'; site: Site };
 
 export function NavigationPage({
-  spaceId,
   groupId,
   ref,
   active,
   groupTabs,
-  showGrid,
   onSelectGroup,
   onReorderGroup,
   onImportBookmarks,
@@ -112,12 +107,12 @@ export function NavigationPage({
   onEditGroup,
   onDeleteGroup,
 }: NavigationPageProps) {
-  const space = useRayTabStore((store) => store.state?.spaces[spaceId])!;
-  const settings = useRayTabStore(useShallow((store) => selectEffectiveSettings(store, 'normal')))!;
-  const selectedGroupId = useRayTabStore((store) => store.state?.local.activeGroup[spaceId]);
-  const activeGroupId = groupId ?? selectedGroupId ?? space.groups[0].id;
+  const space = useRayTabStore((store) => store.state?.data)!;
+  const settings = useRayTabStore(useShallow(selectEffectiveSettings))!;
+  const showGrid = groupTabs.length > 0;
+  const activeGroupId = groupId ?? space.groups[0].id;
   const selectedFolderId = useRayTabStore(
-    (store) => store.state?.local.selectedFolder[spaceId]?.[activeGroupId] ?? null,
+    (store) => store.state?.local.selectedFolder?.[activeGroupId] ?? null,
   );
   const dispatch = useRayTabStore((store) => store.dispatch);
   const { t } = useTranslation();
@@ -136,16 +131,10 @@ export function NavigationPage({
   );
 
   const activeGroup = space.groups.find((group) => group.id === activeGroupId) ?? space.groups[0];
-  const folders = useRayTabStore(
-    useShallow((store) => [
-      ...(store.state?.spaces.normal.folders ?? []),
-      ...(store.state?.spaces.private.folders ?? []),
-    ]),
-  );
+  const folders = space.folders;
   const [renamingGroup, setRenamingGroup] = useState<string>();
   const groupStrip = useRef<HTMLDivElement>(null);
-  const firstPublicGroup = groupTabs[0];
-  const visibleTabs = groupTabs;
+  const firstGroup = groupTabs[0];
 
   useEffect(() => {
     if (active) {
@@ -187,7 +176,7 @@ export function NavigationPage({
       observer.disconnect();
       strip.removeEventListener('scroll', update);
     };
-  }, [activeGroup.id, visibleTabs, renamingGroup, settings.sidebarMode, settings.sidebarPosition]);
+  }, [activeGroup.id, groupTabs, renamingGroup, settings.sidebarMode, settings.sidebarPosition]);
 
   const rootItems = useMemo<RootItem[]>(() => {
     const folders = space.folders
@@ -231,23 +220,19 @@ export function NavigationPage({
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingSite, setEditingSite] = useState<Site | undefined>();
-  const [editorDestination, setEditorDestination] = useState<
-    { spaceId: SpaceId; groupId: string; folderId: string | null } | undefined
-  >();
   const [renamingId, setRenamingId] = useState<string>();
   const renamingFolder = Boolean(selectedFolderId && selectedFolderId === renamingId);
-  const [nameTarget, setNameTarget] = useState<{ type: 'folder'; item?: Folder } | null>(null);
+  const [nameTarget, setNameTarget] = useState<{ item?: Folder } | null>(null);
   useImperativeHandle(
     ref,
     () => ({
       addSite: () => {
         if (!showGrid) return;
         setEditingSite(undefined);
-        setEditorDestination(undefined);
         setEditorOpen(true);
       },
       addFolder: () => {
-        if (showGrid) setNameTarget({ type: 'folder' });
+        if (showGrid) setNameTarget({});
       },
     }),
     [showGrid],
@@ -325,7 +310,6 @@ export function NavigationPage({
       if (!drop) return;
       const command = navigationDropCommand(
         space,
-        spaceId,
         drag,
         drop,
         drop.type === 'site-center'
@@ -336,7 +320,7 @@ export function NavigationPage({
         setRenamingId(command.folderId);
       }
     },
-    [space, spaceId, groupTabs, onReorderGroup, run, t],
+    [space, groupTabs, onReorderGroup, run, t],
   );
 
   const handleDragCancel = useCallback(() => {
@@ -360,27 +344,20 @@ export function NavigationPage({
 
   const handleNameSave = async (name: string) => {
     if (!nameTarget) return;
-    const isNew = !nameTarget.item;
-    const id = isNew ? crypto.randomUUID() : nameTarget.item!.id;
-    const expected = isNew ? undefined : nameTarget.item!.updatedAt;
-    await dispatch({ type: 'save-folder', spaceId, id, groupId: activeGroup.id, name, expected });
+    const id = nameTarget.item?.id ?? crypto.randomUUID();
+    const expected = nameTarget.item?.updatedAt;
+    await dispatch({ type: 'save-folder', id, groupId: activeGroup.id, name, expected });
   };
 
-  const openEditor = (
-    site?: Site,
-    destination?: { spaceId: SpaceId; groupId: string; folderId: string | null },
-  ) => {
+  const openEditor = (site?: Site) => {
     setEditingSite(site);
-    setEditorDestination(destination);
     setEditorOpen(true);
   };
 
-  const moveSites = async (ids: string[], destination: GroupTab, folderId: string | null) => {
+  const moveSites = async (ids: string[], destination: Group, folderId: string | null) => {
     if (
       await run({
         type: 'move-sites',
-        spaceId,
-        destinationSpaceId: destination.spaceId,
         ids,
         groupId: destination.id,
         folderId,
@@ -390,13 +367,11 @@ export function NavigationPage({
     }
   };
 
-  const quickMoveFolder = async (folder: Folder, destination: GroupTab) => {
+  const quickMoveFolder = async (folder: Folder, destination: Group) => {
     if (folder.groupId === destination.id) return;
     if (
       await run({
         type: 'move-folder',
-        spaceId,
-        destinationSpaceId: destination.spaceId,
         id: folder.id,
         groupId: destination.id,
       })
@@ -405,10 +380,10 @@ export function NavigationPage({
     }
   };
 
-  const iconForGroup = (tab: GroupTab) =>
+  const iconForGroup = (tab: Group) =>
     tab.icon && tab.icon !== 'auto'
       ? groupIcons[tab.icon]
-      : tab === firstPublicGroup
+      : tab === firstGroup
         ? House
         : groupIcons.auto;
 
@@ -445,12 +420,9 @@ export function NavigationPage({
 
   const showUndo = (message: string, restore: () => Promise<void>) => {
     let pending: (() => Promise<void>) | undefined = restore;
-    let unsubscribe: (() => void) | undefined;
     const release = () => {
       pending = undefined;
-      unsubscribe?.();
     };
-    if (spaceId === 'private' && useRayTabStore.getState().state?.privateSecurity.locked) return;
     const toastId = toast.success(message, {
       duration: 5000,
       onDismiss: release,
@@ -475,13 +447,6 @@ export function NavigationPage({
         },
       },
     });
-    if (spaceId === 'private')
-      unsubscribe = useRayTabStore.subscribe((store) => {
-        if (store.state?.privateSecurity.locked) {
-          release();
-          toast.dismiss(toastId);
-        }
-      });
   };
   const deleteSite = async (site: Site) => {
     const deletionId = crypto.randomUUID();
@@ -495,7 +460,6 @@ export function NavigationPage({
       }
       await dispatch({
         type: 'delete-site',
-        spaceId,
         id: site.id,
         expected: site.updatedAt,
         deletionId,
@@ -504,7 +468,6 @@ export function NavigationPage({
         dispatch(
           {
             type: 'save-site',
-            spaceId,
             id: site.id,
             groupId: site.groupId,
             folderId: site.folderId,
@@ -527,7 +490,6 @@ export function NavigationPage({
     if (
       await run({
         type: 'delete-folder',
-        spaceId,
         id: folder.id,
         expected: folder.updatedAt,
         siteIds,
@@ -537,7 +499,6 @@ export function NavigationPage({
       showUndo(t('navigation.folderDissolved', { name: folder.name }), () =>
         dispatch({
           type: 'save-folder',
-          spaceId,
           id: folder.id,
           groupId: folder.groupId,
           name: folder.name,
@@ -601,7 +562,7 @@ export function NavigationPage({
         id: 'rename',
         label: t('messages.rename'),
         icon: Pencil,
-        run: () => setNameTarget({ type: 'folder', item: folder }),
+        run: () => setNameTarget({ item: folder }),
       },
       {
         id: 'move',
@@ -619,7 +580,7 @@ export function NavigationPage({
       },
     ];
   };
-  const groupActions = (tab: GroupTab): NavigationAction[] => {
+  const groupActions = (tab: Group): NavigationAction[] => {
     return [
       {
         id: 'edit',
@@ -666,31 +627,22 @@ export function NavigationPage({
     if (!target) return;
     event.preventDefault();
     target.focus();
-    const group = visibleTabs.find((tab) => tab.id === target.dataset.groupId);
+    const group = groupTabs.find((tab) => tab.id === target.dataset.groupId);
     if (group) onSelectGroup(group);
   };
 
-  const renderGroupTab = (tab: GroupTab) => {
-    const group =
-      renamingGroup === tab.id ? space.groups.find((item) => item.id === tab.id) : undefined;
-    if (group)
+  const renderGroupTab = (tab: Group) => {
+    if (renamingGroup === tab.id)
       return (
         <InlineName
           key={tab.id}
-          item={group}
+          item={tab}
           label={t('navigation.editGroup')}
-          onSave={(name, expected) =>
-            dispatch({ type: 'save-group', spaceId: tab.spaceId, id: tab.id, name, expected })
-          }
+          onSave={(name, expected) => dispatch({ type: 'save-group', id: tab.id, name, expected })}
           onClose={() => setRenamingGroup(undefined)}
         />
       );
-    const GroupIcon =
-      tab.icon && tab.icon !== 'auto'
-        ? groupIcons[tab.icon]
-        : tab === firstPublicGroup
-          ? House
-          : groupIcons.auto;
+    const GroupIcon = iconForGroup(tab);
     return (
       <DroppableGroupTab key={tab.id} group={tab} className="min-w-0 shrink-0">
         {({ attributes, listeners, setActivatorNodeRef }) => (
@@ -701,14 +653,14 @@ export function NavigationPage({
                   {...attributes}
                   {...listeners}
                   ref={setActivatorNodeRef}
-                  tabIndex={tab.id === (showGrid ? activeGroup.id : visibleTabs[0]?.id) ? 0 : -1}
+                  tabIndex={tab.id === (showGrid ? activeGroup.id : groupTabs[0]?.id) ? 0 : -1}
                   data-group-id={tab.id}
                   data-group-dragging={attributes['aria-pressed'] || undefined}
                   type="button"
                   variant="navigation"
                   size="rail"
                   aria-label={tab.name}
-                  aria-pressed={tab.spaceId === spaceId && tab.id === activeGroup.id}
+                  aria-pressed={tab.id === activeGroup.id}
                   className={cn(groupTabClass, 'shrink-0')}
                   onDoubleClick={() => setRenamingGroup(tab.id)}
                   onClick={() => onSelectGroup(tab)}
@@ -745,10 +697,10 @@ export function NavigationPage({
           >
             <div ref={groupStrip} className="home-group-strip">
               <SortableContext
-                items={visibleTabs.map((group) => `group-sort:${group.id}`)}
+                items={groupTabs.map((group) => `group-sort:${group.id}`)}
                 strategy={rectSortingStrategy}
               >
-                {visibleTabs.map(renderGroupTab)}
+                {groupTabs.map(renderGroupTab)}
               </SortableContext>
             </div>
             <div className="home-group-divider" aria-hidden="true" />
@@ -758,7 +710,7 @@ export function NavigationPage({
                 variant="navigation"
                 size="rail-action"
                 className="home-add-group home-rail-action shrink-0"
-                tabIndex={visibleTabs.length ? -1 : 0}
+                tabIndex={groupTabs.length ? -1 : 0}
                 aria-label={t('messages.addGroup')}
                 onClick={(event) => onAddGroup(event.currentTarget)}
               >
@@ -797,7 +749,6 @@ export function NavigationPage({
                       onClick={() => {
                         run({
                           type: 'select-folder',
-                          spaceId,
                           groupId: activeGroup.id,
                           folderId: item.folder.id,
                         });
@@ -861,7 +812,6 @@ export function NavigationPage({
             if (!open) {
               run({
                 type: 'select-folder',
-                spaceId,
                 groupId: activeGroup.id,
                 folderId: null,
               });
@@ -900,7 +850,6 @@ export function NavigationPage({
                         onSave={(name, expected) =>
                           dispatch({
                             type: 'save-folder',
-                            spaceId,
                             groupId: activeGroup.id,
                             id: selectedFolder.id,
                             name,
@@ -992,15 +941,11 @@ export function NavigationPage({
         {showGrid && editorOpen && (
           <SiteEditor
             site={editingSite}
-            spaceId={editorDestination?.spaceId ?? spaceId}
-            groupId={editorDestination?.groupId ?? activeGroupId}
-            folderId={editorDestination ? editorDestination.folderId : selectedFolderId}
+            groupId={activeGroupId}
+            folderId={selectedFolderId}
             groups={groupTabs}
             folders={folders}
-            onClose={() => {
-              setEditorOpen(false);
-              setEditorDestination(undefined);
-            }}
+            onClose={() => setEditorOpen(false)}
           />
         )}
 

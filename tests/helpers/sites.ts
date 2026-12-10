@@ -2,9 +2,9 @@ import { createInitialState } from '../../src/storage/model';
 
 export function createPopulatedState() {
   const state = createInitialState();
-  state.spaces.normal.sites = ['first', 'second', 'third'].map((id, order) => ({
+  state.data.sites = ['first', 'second', 'third'].map((id, order) => ({
     id,
-    groupId: state.local.activeGroup.normal,
+    groupId: state.local.activeGroup,
     folderId: null,
     title: id,
     url: `https://${id}.example.test/`,

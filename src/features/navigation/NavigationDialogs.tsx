@@ -29,7 +29,7 @@ import {
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { errorMessage } from '@/lib/errors';
 import { groupIcons } from './group-icons';
-import { groupIconSchema, type GroupIconName, type GroupLabel, type Folder } from '@/storage/model';
+import { groupIconSchema, type GroupIconName, type Group, type Folder } from '@/storage/model';
 import { destinationSchema, nameSchema, type Destination } from './navigation-form-schemas';
 
 export function DestinationSelect({
@@ -42,7 +42,7 @@ export function DestinationSelect({
   disabled,
   id,
 }: {
-  groups: GroupLabel[];
+  groups: Group[];
   folders: Folder[];
   value: Destination;
   onChange: (value: Destination) => void;
@@ -347,7 +347,7 @@ export function NameDialog({
 }
 
 export interface MoveDialogProps {
-  groups: GroupLabel[];
+  groups: Group[];
   folders: Folder[];
   initialGroupId: string;
   initialFolderId?: string | null;

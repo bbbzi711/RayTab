@@ -5,18 +5,6 @@ import { selectResourceVersion, useRayTabStore } from '@/storage/store';
 type ResourceEntry = { url?: string; listeners: Set<() => void> };
 const resources = new Map<string, ResourceEntry>();
 
-// A private-session boundary must also discard URLs held by pending or shared consumers.
-useRayTabStore.subscribe((current, previous) => {
-  if (current.resourceVersion === previous.resourceVersion) return;
-  const entries = [...resources.values()];
-  resources.clear();
-  for (const entry of entries) {
-    if (entry.url) URL.revokeObjectURL(entry.url);
-    entry.url = undefined;
-    for (const notify of entry.listeners) notify();
-  }
-});
-
 export function useResourceUrl(id?: string) {
   const version = useRayTabStore((store) => selectResourceVersion(store, id));
   const [resource, setResource] = useState<

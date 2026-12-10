@@ -5,7 +5,6 @@ import {
   synchronizeAutomatically,
 } from '@/sync/core/engine';
 import { automaticSyncInterval, nextAutomaticSyncAt } from '@/sync/schedule';
-import { requestUnlockedPage } from '@/sync/unlocked-page';
 
 const syncAlarm = 'raytab-sync';
 const minute = 60_000;
@@ -40,11 +39,11 @@ export default defineBackground(() => {
           await browser.alarms.create(syncAlarm, { when });
           return;
         }
-        // Keep a wake-up if the worker or the selected unlocked page exits during synchronization.
+        // Keep a wake-up if the worker exits during synchronization.
         // A success or recorded failure immediately replaces it with the daily or retry deadline.
         await browser.alarms.create(syncAlarm, { when: now + automaticSyncInterval });
         try {
-          await synchronizeAutomatically({ requestUnlockedPage });
+          await synchronizeAutomatically();
         } catch (error) {
           if (!(error instanceof SyncBusyError)) throw error;
           // Lock contention is local: this attempt has sent no request.

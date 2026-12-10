@@ -222,12 +222,11 @@
     box-shadow var(--motion-fast) var(--ease-standard);
 }
 
-.settings-segmented-item:hover:not([data-state='on']):not([aria-pressed='true']) {
+.settings-segmented-item:hover:not([data-state='on']) {
   color: var(--preferences-text);
 }
 
-.settings-segmented-item[data-state='on'],
-.settings-segmented-item[aria-pressed='true'] {
+.settings-segmented-item[data-state='on'] {
   background: var(--segmented-thumb);
   color: var(--segmented-thumb-text);
   font-weight: 600;
