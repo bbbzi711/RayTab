@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { openRayDatabase } from '@/storage/connection';
 import { createRepository } from '@/storage/database';
 import { applyCommand } from '@/storage/operations';
-import { createPopulatedState } from '../helpers/sites';
+import { createPopulatedState } from './helpers/sites';
 
 it.each([5, 6])(
   'migrates a v%i database once, preserving the normal catalog and resource bytes',

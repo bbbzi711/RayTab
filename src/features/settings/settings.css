@@ -634,3 +634,113 @@
     padding-block: 8px;
   }
 }
+
+/* Data & Sync Settings */
+.data-preview {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--preferences-line);
+}
+.data-preview-options {
+  display: grid;
+  min-width: 0;
+}
+.data-preview-content {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.data-preview-content > strong {
+  color: var(--preferences-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.settings-bookmark-preview {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.settings-bookmark-preview li {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--preferences-line);
+  font-size: 13px;
+  line-height: 20px;
+}
+.settings-bookmark-preview li:last-child {
+  border-bottom: 0;
+}
+.settings-bookmark-preview li > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-bookmark-preview small {
+  color: var(--preferences-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sync-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.sync-overview > :first-child:not(a) {
+  flex: 1 1 7rem;
+  min-width: 0;
+}
+.sync-overview > .settings-form-actions {
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.sync-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.sync-conflicts {
+  display: grid;
+  min-width: 0;
+}
+.sync-conflict {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-block: 18px;
+  border-bottom: 1px solid var(--preferences-line);
+}
+.sync-conflict:first-child {
+  padding-top: 0;
+}
+.sync-conflict:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.sync-conflict > strong {
+  color: var(--preferences-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.sync-conflict small {
+  display: block;
+  color: var(--preferences-muted);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.sync-conflict p {
+  margin: 0;
+}

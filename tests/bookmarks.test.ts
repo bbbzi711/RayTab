@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deduplicateBookmarks, parseBookmarkHtml } from '../../src/features/import/bookmarks';
+import { deduplicateBookmarks, parseBookmarkHtml } from '@/features/data/bookmarks';
 
 describe('bookmark import', () => {
   const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>

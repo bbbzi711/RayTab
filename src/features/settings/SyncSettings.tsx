@@ -35,7 +35,6 @@ import {
   useDraftStatus,
   type DraftReporter,
 } from './SettingsControls';
-import './sync-settings.css';
 
 const emptyDraft = {
   url: '',

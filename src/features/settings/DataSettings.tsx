@@ -7,12 +7,13 @@ import { listGroups } from '@/storage/model';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { BackupRestore } from './BackupRestore';
-import { createBackup, encodeBackup } from '@/features/backup/backup';
+import { createBackup, encodeBackup } from '@/features/data/backup';
 import {
   deduplicateBookmarks,
   parseBookmarkHtml,
   readBrowserBookmarks,
-} from '@/features/import/bookmarks';
+} from '@/features/data/bookmarks';
+import { hydrateSiteIcons } from '@/features/navigation/site-draft';
 import { useRayTabStore } from '@/storage/store';
 import { repository } from '@/storage/repository';
 import { errorMessage } from '@/lib/errors';
@@ -27,7 +28,6 @@ import {
   useDraftStatus,
   type DraftReporter,
 } from './SettingsControls';
-import './data-settings.css';
 
 const candidateSchema = z.object({
   title: z.string(),
@@ -251,11 +251,21 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
         form.setError('groupId', { message: 'navigation.chooseLocation' });
         return;
       }
+      const existingIds = new Set(
+        (useRayTabStore.getState().state?.data.sites ?? []).map((site) => site.id),
+      );
       await dispatch({
         type: 'import-bookmarks',
         groupId: values.groupId,
         items: candidates,
       });
+      const importedIds = (useRayTabStore.getState().state?.data.sites ?? [])
+        .filter(
+          (site) =>
+            !existingIds.has(site.id) && site.icon.source === 'auto' && !site.icon.resourceId,
+        )
+        .map((site) => site.id);
+      if (importedIds.length) void hydrateSiteIcons(importedIds);
       if (!isCurrent()) return;
       clearImport();
       toast.success(t('settings.bookmarksImported', { count: candidates.length }));

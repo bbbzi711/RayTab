@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '../fixtures';
-import { addSite, openSettings } from '../helpers';
+import { expect, test } from './fixtures';
+import { addSite, openSettings } from './helpers';
 
 test('an exported backup can replace the collection and restore a deleted site', async ({
   newTab: page,

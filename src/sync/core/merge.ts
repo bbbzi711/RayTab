@@ -1,4 +1,4 @@
-import { resourceSchema } from '@/features/backup/backup';
+import { resourceSchema } from '@/features/data/backup';
 import { AppError } from '@/lib/errors';
 import {
   containerItems,

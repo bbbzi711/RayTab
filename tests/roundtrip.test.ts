@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
-import { createBackup, encodeBackup, parseBackup, restoreBackup } from '@/features/backup/backup';
+import { createBackup, encodeBackup, parseBackup, restoreBackup } from '@/features/data/backup';
 import { createInitialState } from '@/storage/model';
 import { applyCommand } from '@/storage/operations';
 import { createRepository } from '@/storage/database';
-import { createPopulatedState } from '../helpers/sites';
+import { createPopulatedState } from './helpers/sites';
 
 it('round-trips normal navigation, preferences and referenced image bytes through a file and a reopened database', async () => {
   const source = createPopulatedState();

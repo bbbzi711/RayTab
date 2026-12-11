@@ -14,7 +14,7 @@ const dialogSurfaceClass =
 
 const centeredDialogClass = cn(
   dialogSurfaceClass,
-  'top-1/2 left-1/2 grid max-h-[calc(100dvh-32px)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-x-hidden overflow-y-auto ease-[cubic-bezier(0.22,1,0.36,1)] *:min-w-0 *:max-w-full',
+  'top-1/2 left-1/2 grid max-h-[calc(100dvh-32px)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-x-hidden overflow-y-auto ease-(--ease-standard) *:min-w-0 *:max-w-full',
   'data-[state=closed]:duration-120 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98 data-[state=open]:duration-180 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98',
 );
 const dialogLayoutClass =

@@ -1,17 +1,22 @@
-import { normalizeUrl } from '@/storage/model';
-import { imageDimensions, validateImageFile } from '@/lib/images';
+import { normalizeUrl, type SiteIconBackground } from '@/storage/model';
+import { extractLargestIcoPng, imageDimensions, validateImageFile } from '@/lib/images';
 import { validateSvgImage } from '@/lib/svg';
-import { z } from '@/lib/zod';
 import { Parser } from 'htmlparser2';
 
 export type SiteMetadata = {
   title: string;
   iconUrl?: string;
   iconUrls?: string[];
-  manifestUrl?: string;
+  touchIconUrls?: string[];
 };
 
-type IconCandidate = { image: Blob; url: string; score: number; highQuality: boolean };
+type IconCandidate = {
+  image: Blob;
+  url: string;
+  score: number;
+  size: number;
+  highQuality: boolean;
+};
 const compareIcons = (a: IconCandidate, b: IconCandidate) =>
   Number(b.highQuality) - Number(a.highQuality) || b.score - a.score;
 
@@ -25,6 +30,7 @@ async function inspectIcon(image: Blob, url: string): Promise<IconCandidate | un
   return {
     image,
     url,
+    size: vector ? 1_024 : size,
     score: (vector ? 1_024 : Math.min(size, 512)) / ratio,
     highQuality: ratio <= 1.5 && (vector || size >= 128),
   };
@@ -105,12 +111,10 @@ function metadataElements(html: string) {
     {
       onopentag(tag, attributes) {
         if (tag === 'template') templateDepth++;
-        if (templateDepth || !['base', 'meta', 'link', 'title', 'script'].includes(tag)) return;
-        if (tag === 'script' && attributes.type?.trim().toLowerCase() !== 'application/ld+json')
-          return;
+        if (templateDepth || !['base', 'meta', 'link', 'title'].includes(tag)) return;
         const element = { tag, attributes, text: '' };
         elements.push(element);
-        if (tag === 'title' || tag === 'script') textElement = element;
+        if (tag === 'title') textElement = element;
       },
       ontext(text) {
         if (textElement) textElement.text += text;
@@ -124,40 +128,6 @@ function metadataElements(html: string) {
   );
   parser.end(html);
   return elements;
-}
-
-function structuredSiteLogos(elements: MetadataElement[], pageUrl: string, base: string) {
-  const hostname = new URL(pageUrl).hostname.replace(/^www\./i, '');
-  const urls: string[] = [];
-  const imageUrl = (value: unknown) => {
-    if (typeof value === 'string') return resolveImageUrl(value, base);
-    if (value && typeof value === 'object' && 'url' in value && typeof value.url === 'string')
-      return resolveImageUrl(value.url, base);
-    return undefined;
-  };
-  for (const script of elements.filter((element) => element.tag === 'script')) {
-    try {
-      const data: unknown = JSON.parse(script.text);
-      const nodes = Array.isArray(data) ? data : [data];
-      for (const node of nodes) {
-        if (!node || typeof node !== 'object') continue;
-        // Website branding only. Hiring organizations, products and authors can belong to other brands.
-        if (!('@type' in node) || !['WebSite', 'Organization'].includes(String(node['@type'])))
-          continue;
-        if (!('url' in node) || typeof node.url !== 'string') continue;
-        const identityUrl = resolveImageUrl(node.url, base);
-        if (!identityUrl) continue;
-        const identity = new URL(identityUrl);
-        if (identity.hostname.replace(/^www\./i, '') !== hostname || identity.pathname !== '/')
-          continue;
-        const logo = 'logo' in node ? imageUrl(node.logo) : undefined;
-        if (logo) urls.push(logo);
-      }
-    } catch {
-      // Malformed structured metadata does not invalidate the website's declared icons.
-    }
-  }
-  return urls;
 }
 
 function cleanSiteTitle(rawTitle: string, pageUrl: string): string {
@@ -184,6 +154,41 @@ function iconResolution(sizes = '') {
   );
 }
 
+const MAX_ICON_CANDIDATES = 6;
+
+function linkIcons(elements: MetadataElement[], base: string, relPattern: RegExp) {
+  return [
+    ...new Set(
+      elements
+        .filter(
+          (element) =>
+            element.tag === 'link' &&
+            'href' in element.attributes &&
+            relPattern.test(element.attributes.rel ?? ''),
+        )
+        .flatMap(({ attributes }) => {
+          const href = resolveImageUrl(attributes.href, base);
+          if (!href) return [];
+          const url = new URL(href);
+          const sizes = attributes.sizes ?? '';
+          return [
+            {
+              href,
+              score:
+                /\bany\b/i.test(sizes) ||
+                attributes.type === 'image/svg+xml' ||
+                /\.svg$/i.test(url.pathname)
+                  ? 10_000
+                  : iconResolution(sizes),
+            },
+          ];
+        })
+        .sort((a, b) => b.score - a.score)
+        .map(({ href }) => href),
+    ),
+  ].slice(0, MAX_ICON_CANDIDATES);
+}
+
 export function extractSiteMetadata(html: string, pageUrl: string): SiteMetadata {
   const elements = metadataElements(html);
   const meta = (attribute: 'name' | 'property', value: string) =>
@@ -206,66 +211,15 @@ export function extractSiteMetadata(html: string, pageUrl: string): SiteMetadata
     elements.find((element) => element.tag === 'title')?.text.trim() ||
     '';
   const title = cleanSiteTitle(rawTitle, pageUrl);
-  const icons = elements
-    .filter(
-      (element) =>
-        element.tag === 'link' &&
-        'href' in element.attributes &&
-        /(^|\s)(icon|fluid-icon|apple-touch-icon(?:-precomposed)?)(\s|$)/i.test(
-          element.attributes.rel ?? '',
-        ),
-    )
-    .flatMap(({ attributes }) => {
-      let url: URL;
-      try {
-        url = new URL(attributes.href, base);
-      } catch {
-        return [];
-      }
-      const sizes = attributes.sizes ?? '';
-      return [
-        {
-          url,
-          score:
-            /\bany\b/i.test(sizes) ||
-            attributes.type === 'image/svg+xml' ||
-            /\.svg$/i.test(url.pathname)
-              ? 10_000
-              : iconResolution(sizes) || (/apple-touch-icon/i.test(attributes.rel) ? 180 : 0),
-        },
-      ];
-    })
-    .filter(
-      ({ url }) => ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password,
-    )
-    .sort((a, b) => b.score - a.score);
+  // Only read browser-displayed link icons so forgotten PWA manifest, Windows tile,
+  // or JSON-LD boilerplate logos never displace the site's actual tab icon.
+  const iconUrls = linkIcons(elements, base, /(^|\s)icon(\s|$)/i);
+  const touchIconUrls = linkIcons(elements, base, /(^|\s)apple-touch-icon(?:-precomposed)?(\s|$)/i);
   return {
     title: title.slice(0, 80),
-    iconUrl: icons[0]?.url.href,
-    iconUrls: [
-      ...new Set([
-        ...icons.map(({ url }) => url.href),
-        ...elements
-          .filter(
-            (element) =>
-              element.tag === 'meta' &&
-              /^msapplication-(?:TileImage|square\d+x\d+logo)$/i.test(
-                element.attributes.name ?? '',
-              ),
-          )
-          .flatMap(({ attributes }) => {
-            const url = resolveImageUrl(attributes.content, base);
-            return url ? [url] : [];
-          }),
-        ...structuredSiteLogos(elements, pageUrl, base),
-      ]),
-    ],
-    manifestUrl: resolveImageUrl(
-      elements.find(
-        (element) => element.tag === 'link' && element.attributes.rel?.toLowerCase() === 'manifest',
-      )?.attributes.href,
-      base,
-    ),
+    iconUrl: iconUrls[0] ?? touchIconUrls[0],
+    iconUrls,
+    touchIconUrls,
   };
 }
 
@@ -329,6 +283,16 @@ async function fetchIcon(src: string, signal?: AbortSignal): Promise<IconCandida
     const image = normalizedType === blob.type ? blob : new Blob([blob], { type: normalizedType });
     validateImageFile(image);
     if (normalizedType === 'image/svg+xml') await validateSvgImage(image);
+    if (
+      /^image\/(?:x-icon|vnd\.microsoft\.icon|ico)$/.test(normalizedType) ||
+      /\.ico$/i.test(new URL(src).pathname)
+    ) {
+      const frame = await extractLargestIcoPng(image);
+      if (frame !== image) {
+        const candidate = await inspectIcon(frame, src).catch(() => undefined);
+        if (candidate) return candidate;
+      }
+    }
     return await inspectIcon(image, src);
   } catch {
     return undefined;
@@ -337,7 +301,9 @@ async function fetchIcon(src: string, signal?: AbortSignal): Promise<IconCandida
 
 export async function fetchSiteIcon(urls: string[], signal?: AbortSignal) {
   return bestIcon(
-    await Promise.all([...new Set(urls)].slice(0, 6).map((url) => fetchIcon(url, signal))),
+    await Promise.all(
+      [...new Set(urls)].slice(0, MAX_ICON_CANDIDATES).map((url) => fetchIcon(url, signal)),
+    ),
   );
 }
 
@@ -353,66 +319,50 @@ function resolveImageUrl(src: string | null | undefined, base: string) {
   }
 }
 
-const manifestSchema = z.object({
-  icons: z
-    .array(
-      z.object({
-        src: z.string(),
-        sizes: z.string().optional(),
-        type: z.string().optional(),
-        purpose: z.string().optional(),
-      }),
-    )
-    .default([]),
-});
-
-async function manifestIcons(url: string | undefined, signal: AbortSignal) {
-  if (!url) return [];
-  try {
-    const response = await fetchPublic(url, 1_500, signal);
-    if (!response.ok) return [];
-    const manifest = manifestSchema.parse(await response.json());
-    return (
-      manifest.icons
-        // Maskable-only artwork requires a mask; monochrome artwork requires tinting.
-        .filter((icon) => (icon.purpose ?? 'any').split(/\s+/).includes('any'))
-        .map((icon) => ({
-          url: resolveImageUrl(icon.src, response.url || url),
-          score:
-            icon.type === 'image/svg+xml' || icon.sizes === 'any'
-              ? 10_000
-              : iconResolution(icon.sizes),
-        }))
-        .sort((a, b) => b.score - a.score)
-        .flatMap((icon) => (icon.url ? [icon.url] : []))
-    );
-  } catch {
-    return [];
-  }
-}
-
 export type WebsiteIconResult = {
   title: string;
   icon?: Blob;
+  iconBackground?: SiteIconBackground;
   iconSource?: {
-    kind: 'website' | 'favicon';
+    kind: 'curated' | 'website' | 'favicon';
     url: string;
   };
 };
 
-/** Prefer usable official artwork, falling back to the website's own favicon. */
+async function lookupCuratedIcon(website: URL) {
+  const { curatedIcon } = await import('./curated-icons');
+  return curatedIcon(website);
+}
+
+/** Recognize an unchanged selection after reopening the editor, without storing provenance. */
+export async function selectedCuratedIcon(rawUrl: string, selected?: Blob) {
+  if (selected?.type !== 'image/svg+xml') return;
+  const local = await lookupCuratedIcon(new URL(normalizeUrl(rawUrl)));
+  if (!local?.icon || local.icon.size !== selected.size) return;
+  const [current, original] = await Promise.all([selected.text(), local.icon.text()]);
+  if (current === original) return local;
+}
+
+/** Use the local catalog first, then discover browser-displayed icons declared by the website. */
 export async function resolveWebsiteIcon(
   rawUrl: string,
   externalSignal?: AbortSignal,
+  options?: { bypassCurated?: boolean },
 ): Promise<WebsiteIconResult> {
   const url = normalizeUrl(rawUrl);
   const website = new URL(url);
+  externalSignal?.throwIfAborted();
+  if (!options?.bypassCurated) {
+    const curated = await lookupCuratedIcon(website);
+    externalSignal?.throwIfAborted();
+    if (curated) return curated;
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   const signal = externalSignal
     ? AbortSignal.any([externalSignal, controller.signal])
     : controller.signal;
-  // Keep a usable fallback ready even if optional discovery exhausts the lookup budget.
+  // Keep /favicon.ico ready as the standard browser fallback.
   const fallback = fetchIcon(siteFaviconUrl(url)!, signal);
   const result = (
     title: string,
@@ -425,27 +375,19 @@ export async function resolveWebsiteIcon(
   });
   try {
     const metadata = await fetchSiteMetadata(url, signal);
-    const declared = fetchSiteIcon(metadata.iconUrls ?? [], signal);
-    const manifest = (async () => {
-      const icons = await manifestIcons(metadata.manifestUrl, signal);
-      return fetchSiteIcon(icons, signal);
-    })();
-    let original = bestIcon(await Promise.all([declared, manifest]));
-    if (original?.highQuality) return result(metadata.title, original, 'website');
-    // These are conventional website paths, not a per-domain list of replacement artwork.
-    const touch = await fetchSiteIcon(
-      [
-        new URL('/apple-touch-icon.png', website.origin).href,
-        new URL('/apple-touch-icon-precomposed.png', website.origin).href,
-      ],
-      signal,
-    );
-    original = bestIcon([original, touch]);
-    if (original?.highQuality) return result(metadata.title, original, 'website');
+    const declared = await fetchSiteIcon(metadata.iconUrls ?? [], signal);
+    // Keep a crisp declared tab icon as-is instead of risking a stale apple-touch-icon.
+    if (declared && (declared.highQuality || declared.size >= 64))
+      return result(metadata.title, declared, 'website');
+    const touch = metadata.touchIconUrls?.length
+      ? await fetchSiteIcon(metadata.touchIconUrls, signal)
+      : undefined;
+    const bestDeclared = bestIcon([declared, touch]);
+    if (bestDeclared?.highQuality) return result(metadata.title, bestDeclared, 'website');
     const favicon = await fallback;
-    if (favicon?.highQuality) return result(metadata.title, favicon, 'favicon');
-    const best = bestIcon([original, favicon]);
-    return result(metadata.title, best, best === favicon ? 'favicon' : 'website');
+    if (bestDeclared && (!favicon || bestDeclared.score >= favicon.score))
+      return result(metadata.title, bestDeclared, 'website');
+    return result(metadata.title, favicon ?? bestDeclared, favicon ? 'favicon' : 'website');
   } finally {
     clearTimeout(timeout);
     controller.abort();

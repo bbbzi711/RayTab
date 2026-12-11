@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { encodeBackup, parseBackup } from '@/features/backup/backup';
+import { encodeBackup, parseBackup } from '@/features/data/backup';
 import { applyCommand } from '@/storage/operations';
 import { createRepository } from '@/storage/database';
 import {
@@ -9,8 +9,8 @@ import {
   saveSyncConfig,
   synchronize,
 } from '@/sync/core/engine';
-import { createPopulatedState } from '../helpers/sites';
-import { createTestLockManager } from '../helpers/locks';
+import { createPopulatedState } from './helpers/sites';
+import { createTestLockManager } from './helpers/locks';
 
 let repository: ReturnType<typeof createRepository>;
 vi.mock('@/storage/repository', () => ({

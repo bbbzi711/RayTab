@@ -8,7 +8,7 @@ import { repository } from '@/storage/repository';
 import { useRayTabStore } from '@/storage/store';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
-import { backupSchema, parseBackup, restoreBackup } from '@/features/backup/backup';
+import { backupSchema, parseBackup, restoreBackup } from '@/features/data/backup';
 import {
   fileListSchema,
   usePreviewOperation,

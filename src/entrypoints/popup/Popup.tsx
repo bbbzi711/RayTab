@@ -44,15 +44,16 @@ const schema = z.object({
   location: z.string().min(1),
 });
 type Fields = z.infer<typeof schema>;
-type IconResource = Awaited<ReturnType<typeof prepareImage>>;
+type IconResource = NonNullable<Awaited<ReturnType<typeof fetchResource>>>;
 
 async function fetchResource(url: string, signal: AbortSignal) {
   const { resolveWebsiteIcon } = await import('@/features/navigation/site-metadata');
   signal.throwIfAborted();
-  const { icon } = await resolveWebsiteIcon(url, signal);
+  const { icon, iconBackground } = await resolveWebsiteIcon(url, signal);
   if (!icon || signal.aborted) return;
   const resource = await prepareImage(icon, 'icon');
-  if (!signal.aborted) return resource;
+  if (!signal.aborted)
+    return { ...resource, iconBackground: iconBackground ?? defaultSiteIconBackground };
 }
 
 export default function Popup() {
@@ -77,7 +78,7 @@ export default function Popup() {
   const prefetch = useRef<{ url: string; task: Promise<IconResource | undefined> } | undefined>(
     undefined,
   );
-  const [preview, setPreview] = useState<{ url: string; blob: Blob }>();
+  const [preview, setPreview] = useState<{ url: string; resource: IconResource }>();
   const form = useForm<Fields>({
     resolver: zodResolver(schema),
     defaultValues: { title: '', url: '', location: '' },
@@ -155,7 +156,7 @@ export default function Popup() {
     prefetch.current = request;
     void task.then((resource) => {
       if (signal.aborted) return;
-      if (resource) setPreview({ url: previewUrl, blob: resource.blob });
+      if (resource) setPreview({ url: previewUrl, resource });
       else if (prefetch.current === request) prefetch.current = undefined;
     });
     return () => {
@@ -163,7 +164,8 @@ export default function Popup() {
       if (prefetch.current === request) prefetch.current = undefined;
     };
   }, [previewUrl, selectedGroupId, begin, cancel]);
-  const imageUrl = useBlobPreview(preview && preview.url === previewUrl ? preview.blob : undefined);
+  const previewResource = preview?.url === previewUrl ? preview?.resource : undefined;
+  const imageUrl = useBlobPreview(previewResource?.blob);
   const openRayTab = async () => {
     try {
       await browser.tabs.create({ url: browser.runtime.getURL('/newtab.html') });
@@ -213,7 +215,7 @@ export default function Popup() {
             title: data.title,
             url: data.url,
             icon: defaultSiteIcon,
-            iconBackground: defaultSiteIconBackground,
+            iconBackground: resource?.iconBackground ?? defaultSiteIconBackground,
           },
         },
         resource,
@@ -312,7 +314,7 @@ export default function Popup() {
                     title,
                     url,
                     icon: defaultSiteIcon,
-                    iconBackground: defaultSiteIconBackground,
+                    iconBackground: previewResource?.iconBackground ?? defaultSiteIconBackground,
                   }}
                   previewUrl={imageUrl}
                   size="preview"

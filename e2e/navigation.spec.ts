@@ -1,6 +1,6 @@
 import type { Locator } from '@playwright/test';
-import { expect, test } from '../fixtures';
-import { addSite, addGroup, drag, openSettings } from '../helpers';
+import { expect, test } from './fixtures';
+import { addSite, addGroup, drag, openSettings } from './helpers';
 
 function names(items: Locator) {
   return items.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));

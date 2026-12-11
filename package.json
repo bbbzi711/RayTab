@@ -13,12 +13,9 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "build": "pnpm run typecheck && node scripts/icons.mjs && node scripts/notices.mjs && wxt build",
-    "postbuild": "node scripts/copy-build.mjs",
     "build:firefox": "pnpm run typecheck && node scripts/icons.mjs && node scripts/notices.mjs && wxt build -b firefox",
     "package": "pnpm run build && wxt zip",
-    "postpackage": "node scripts/copy-build.mjs",
     "package:firefox": "pnpm run build:firefox && wxt zip -b firefox",
-    "postpackage:firefox": "node scripts/copy-build.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

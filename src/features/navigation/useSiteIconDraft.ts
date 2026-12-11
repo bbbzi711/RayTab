@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type RefObject, type FocusEvent } from 're
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { AppError, errorMessage } from '@/lib/errors';
-import { imageDimensions, prepareImage, validateImageFile } from '@/lib/images';
-import { normalizeUrl, type Site } from '@/storage/model';
+import { prepareImage, validateImageFile } from '@/lib/images';
+import { defaultSiteIconBackground, normalizeUrl, type Site } from '@/storage/model';
 import { repository } from '@/storage/repository';
-import { resolveWebsiteIcon } from './site-metadata';
+import { resolveWebsiteIcon, selectedCuratedIcon } from './site-metadata';
 import { useWebsiteIconRequest } from './site-draft';
 import type { SiteEditorForm, SiteForm } from './navigation-form-schemas';
 type ImageSource = 'auto' | 'resource';
@@ -19,7 +19,7 @@ const resourceField = (source: ImageSource) =>
 
 function hostname(url: string) {
   try {
-    return new URL(normalizeUrl(url)).hostname;
+    return new URL(normalizeUrl(url)).hostname.replace(/^www\./, '');
   } catch {
     return undefined;
   }
@@ -47,6 +47,11 @@ export function useSiteIconDraft(
   const { active, begin, cancel } = useWebsiteIconRequest();
   const automaticAttempt = useRef<string | undefined>(undefined);
   const iconHost = useRef(site?.icon.source === 'auto' ? hostname(site.url) : undefined);
+  const backgroundHost = useRef(site && hostname(site.url));
+  const backgroundChoice = useRef<'automatic' | 'saved' | 'edited'>(
+    site?.iconBackground.mode === 'color' ? 'saved' : 'automatic',
+  );
+  const backgroundEditSeq = useRef(0);
   const iconEdited = useRef(false);
   const textEdited = useRef(site?.icon.source === 'text');
   const invalidateFetch = () => {
@@ -112,36 +117,31 @@ export function useSiteIconDraft(
     }
     if (!isCurrent() || form.getValues('iconType') !== 'auto' || (automatic && !shouldAutoFetch()))
       return;
+    const requestedHost = hostname(requestedUrl);
+    if (backgroundHost.current && requestedHost !== backgroundHost.current)
+      backgroundChoice.current = 'automatic';
+    backgroundHost.current = requestedHost;
     automaticAttempt.current = requestedUrl;
     setFetching(true);
     try {
-      const metadata = await resolveWebsiteIcon(requestedUrl, signal);
+      const currentResourceId = form.getValues('websiteResourceId');
+      const previousCurated =
+        !automatic && currentResourceId && sameIconHost(requestedUrl)
+          ? await selectedCuratedIcon(requestedUrl, await selectedBlob('auto', currentResourceId))
+          : undefined;
+      if (!isCurrent()) return;
+      // Preserve a saved custom color. Only an unchanged curated default follows the artwork.
+      if (
+        backgroundChoice.current === 'saved' &&
+        site?.iconBackground.mode === 'color' &&
+        previousCurated?.iconBackground?.mode === 'color' &&
+        site.iconBackground.color.toLowerCase() === previousCurated.iconBackground.color
+      )
+        backgroundChoice.current = 'automatic';
+      const bypassCurated = Boolean(previousCurated);
+      const metadata = await resolveWebsiteIcon(requestedUrl, signal, { bypassCurated });
       const icon = metadata.icon;
       if (!isCurrent()) return;
-      const currentResourceId = form.getValues('websiteResourceId');
-      if (
-        icon &&
-        icon.type !== 'image/svg+xml' &&
-        currentResourceId &&
-        sameIconHost(requestedUrl)
-      ) {
-        const currentImage = await selectedBlob('auto', currentResourceId);
-        const [nextSize, previousSize] = await Promise.all([
-          imageDimensions(icon),
-          currentImage ? imageDimensions(currentImage).catch(() => undefined) : undefined,
-        ]);
-        if (!isCurrent()) return;
-        if (
-          previousSize &&
-          Math.min(nextSize.width, nextSize.height) <
-            (currentImage?.type === 'image/svg+xml'
-              ? 128
-              : Math.min(previousSize.width, previousSize.height, 128))
-        ) {
-          form.setError('websiteResourceId', { message: 'navigation.iconRefreshFailed' });
-          return;
-        }
-      }
       if (!form.getValues('title').trim()) {
         form.setValue('title', metadata.title, { shouldDirty: true, shouldValidate: true });
         if (!textEdited.current)
@@ -149,6 +149,10 @@ export function useSiteIconDraft(
       }
       if (icon) {
         iconHost.current = hostname(requestedUrl);
+        if (backgroundChoice.current === 'automatic')
+          form.setValue('iconBackground', metadata.iconBackground ?? defaultSiteIconBackground, {
+            shouldDirty: true,
+          });
         setImageSelection('auto', icon);
         if (!automatic) toast.success(t('navigation.metadataUpdated'));
       } else form.setError('websiteResourceId', { message: 'navigation.iconFetchFailed' });
@@ -204,6 +208,9 @@ export function useSiteIconDraft(
     automaticAttempt.current = undefined;
     iconHost.current = undefined;
     iconEdited.current = false;
+    backgroundHost.current = undefined;
+    backgroundChoice.current = 'automatic';
+    backgroundEditSeq.current++;
     textEdited.current = false;
     imageDrafts.current = {};
   }
@@ -262,6 +269,50 @@ export function useSiteIconDraft(
     urlField,
     titleField,
     textField,
+    editBackground: (background: SiteForm['iconBackground']) => {
+      const seq = ++backgroundEditSeq.current;
+      const requestedUrl = form.getValues('url');
+      backgroundHost.current = hostname(requestedUrl);
+      if (background.mode === 'auto' && form.getValues('iconType') === 'auto') {
+        const currentResourceId = form.getValues('websiteResourceId');
+        if (currentResourceId && requestedUrl.trim()) {
+          void (async () => {
+            try {
+              const curated = await selectedCuratedIcon(
+                requestedUrl,
+                await selectedBlob('auto', currentResourceId),
+              );
+              if (
+                !active.current ||
+                backgroundEditSeq.current !== seq ||
+                form.getValues('iconType') !== 'auto' ||
+                form.getValues('websiteResourceId') !== currentResourceId
+              )
+                return;
+              if (curated?.iconBackground) {
+                backgroundChoice.current = 'automatic';
+                form.setValue('iconBackground', curated.iconBackground, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                return;
+              }
+            } catch {
+              /* Fall back to standard automatic surface. */
+            }
+            if (!active.current || backgroundEditSeq.current !== seq) return;
+            backgroundChoice.current = 'automatic';
+            form.setValue('iconBackground', background, {
+              shouldDirty: true,
+              shouldValidate: true,
+            });
+          })();
+          return;
+        }
+      }
+      backgroundChoice.current = background.mode === 'auto' ? 'automatic' : 'edited';
+      form.setValue('iconBackground', background, { shouldDirty: true, shouldValidate: true });
+    },
     selectedSource,
     selectedImageSource,
     selectedResourceId,

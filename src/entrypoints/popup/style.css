@@ -6,7 +6,7 @@ body {
   max-width: 100%;
   min-height: 420px;
   background-color: var(--background, #ffffff);
-  color: var(--dialog-text, #0f172a);
+  color: var(--preferences-text, #0f172a);
   overflow-x: hidden;
   overflow-y: auto;
 }

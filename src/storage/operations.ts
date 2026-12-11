@@ -13,7 +13,7 @@ import {
   type SpaceData,
   type SpaceSettings,
 } from './model';
-import type { BookmarkCandidate } from '@/features/import/bookmarks';
+import type { BookmarkCandidate } from '@/features/data/bookmarks';
 export type SiteInput = Pick<Site, 'title' | 'url' | 'icon' | 'iconBackground'>;
 type Destination = { groupId: string; folderId: string | null };
 type UndoDeletion = Pick<Site, 'order' | 'createdAt'> & { deletionId: string };

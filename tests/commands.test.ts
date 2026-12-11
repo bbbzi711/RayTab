@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { createInitialState, rayStateSchema } from '@/storage/model';
 import { applyCommand } from '@/storage/operations';
-import { createPopulatedState } from '../helpers/sites';
+import { createPopulatedState } from './helpers/sites';
 
 it('creates and edits a site, rejects stale edits, and undoes only its matching deletion', () => {
   const state = createInitialState();

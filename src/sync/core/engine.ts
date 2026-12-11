@@ -7,7 +7,7 @@ import {
   restoreBackup,
   type BackupDocument,
   decodeResources,
-} from '@/features/backup/backup';
+} from '@/features/data/backup';
 import { repository } from '@/storage/repository';
 import { spaceResourceIds } from '@/storage/model';
 import { upgradeSyncStatus, isCurrentConflict, type SyncStatus } from './status';

@@ -1,5 +1,5 @@
 .menu-surface {
-  --menu-destructive: color-mix(in srgb, var(--color-destructive) 82%, var(--surface-text));
+  --menu-destructive: color-mix(in srgb, var(--color-destructive) 82%, var(--preferences-text));
   max-height: min(
     calc(100vh - 16px),
     var(

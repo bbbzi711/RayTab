@@ -1,5 +1,5 @@
-import { expect, test } from '../fixtures';
-import { addSite, openSettings } from '../helpers';
+import { expect, test } from './fixtures';
+import { addSite, openSettings } from './helpers';
 
 test('all four settings tabs are available and layout changes render on the grid and survive reload', async ({
   newTab: page,

@@ -345,7 +345,7 @@ export function NavigationPage({
               {
                 width: `min(${folderDialogWidth}px, calc(100vw - 2rem))`,
                 maxWidth: `min(${folderDialogWidth}px, calc(100vw - 2rem))`,
-                '--home-cards-color': 'var(--dialog-text)',
+                '--home-cards-color': 'var(--preferences-text)',
                 '--home-title-shadow': 'none',
               } as React.CSSProperties
             }

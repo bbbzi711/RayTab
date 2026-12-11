@@ -40,7 +40,14 @@ const sections = [
   'RayTab third-party notices\n\nThe following packages retain their respective licenses and copyright notices.',
 ];
 sections.push(
-  'shadcn/ui components\n\n' + (await readFile('third-party/shadcn-ui-LICENSE.txt', 'utf8')),
+  'shadcn/ui components\n\n' + (await readFile('scripts/licenses/shadcn-ui-LICENSE.txt', 'utf8')),
+);
+sections.push(
+  'LobeHub lobe-icons (MIT)\n\n' +
+    (await readFile('scripts/licenses/lobe-icons-LICENSE.txt', 'utf8')),
+);
+sections.push(
+  'HeyHuazi SVGLOGO (MIT)\n\n' + (await readFile('scripts/licenses/svglogo-LICENSE.txt', 'utf8')),
 );
 for (const directory of [...packages.keys()].sort()) {
   const info = packages.get(directory);
@@ -50,7 +57,7 @@ for (const directory of [...packages.keys()].sort()) {
   if (!licenses.length && info.name === 'react-remove-scroll-bar') {
     sections.push(
       `${info.name} ${info.version}\n\n` +
-        (await readFile('third-party/react-remove-scroll-bar-LICENSE.txt', 'utf8')),
+        (await readFile('scripts/licenses/react-remove-scroll-bar-LICENSE.txt', 'utf8')),
     );
     continue;
   }
@@ -68,3 +75,4 @@ sections.push(
 );
 await writeFile('public/THIRD_PARTY_NOTICES.txt', sections.join('\n\n' + '='.repeat(72) + '\n\n'));
 await writeFile('public/PRIVACY.md', await readFile('PRIVACY.md', 'utf8'));
+await writeFile('public/LICENSE.txt', await readFile('LICENSE', 'utf8'));

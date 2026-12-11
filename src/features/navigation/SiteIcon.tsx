@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { IconFrame } from '@/components/ui/icon-frame';
-import { useResourceUrl } from '@/hooks/useResourceUrl';
+import { useResourceUrl } from '@/storage/useResourceUrl';
 import type { Site } from '@/storage/model';
 import { cn } from '@/lib/utils';
 import { IconArtwork } from './IconArtwork';
@@ -38,12 +38,18 @@ export function SiteIcon({
   radius?: number;
 }) {
   const resourceId = 'resourceId' in site.icon ? site.icon.resourceId : undefined;
-  const resourceUrl = useResourceUrl(resourceId);
-  const imageUrl = site.icon.source === 'text' ? undefined : (previewUrl ?? resourceUrl);
+  const resource = useResourceUrl(previewUrl ? undefined : resourceId);
+  const imageUrl = site.icon.source === 'text' ? undefined : (previewUrl ?? resource.url);
   const [failedUrl, setFailedUrl] = useState<string>();
   useEffect(() => setFailedUrl(undefined), [imageUrl]);
   const hasImage = Boolean(imageUrl && failedUrl !== imageUrl);
-  const autoSurface = hasImage ? 'var(--icon-image-surface)' : letterColor(site.url || site.title);
+  const loading = resource.status === 'loading' && !imageUrl;
+  const imageFrame = loading || hasImage;
+  const normalize = site.icon.source === 'auto' && site.icon.fit !== 'original';
+  const identity = `${resourceId && !previewUrl ? 'saved' : 'preview'}/${normalize ? 'auto' : 'original'}/${resourceId ?? previewUrl ?? site.url}`;
+  const autoSurface = imageFrame
+    ? 'var(--icon-image-surface)'
+    : letterColor(site.url || site.title);
   const background = site.iconBackground.mode === 'color' ? site.iconBackground.color : autoSurface;
   const foreground =
     site.iconBackground.mode === 'color' ? readableTextColor(background) : 'var(--letter-ink)';
@@ -51,12 +57,13 @@ export function SiteIcon({
     <IconFrame
       data-testid="site-icon"
       size={size}
-      image={hasImage}
+      image={imageFrame}
       interactive={interactive}
       className={cn(
         'site-icon-frame',
+        loading && 'site-icon-frame--loading',
         site.iconBackground.mode !== 'color' &&
-          (hasImage ? 'site-icon-frame--glass' : 'site-icon-frame--letter'),
+          (imageFrame ? 'site-icon-frame--glass' : 'site-icon-frame--letter'),
         site.icon.source === 'text' && 'site-icon-frame--text',
       )}
       style={{
@@ -65,33 +72,28 @@ export function SiteIcon({
         borderRadius: radius === undefined ? 'var(--site-icon-radius, 24%)' : `${radius}%`,
       }}
     >
-      <IconArtwork
-        identity={`${imageUrl ?? site.url}/${foreground}/${hasImage}/${site.icon.source}`}
-        normalize={site.icon.source === 'auto' && site.icon.fit !== 'original'}
-      >
-        {hasImage ? (
-          <img
-            src={imageUrl}
-            alt=""
-            className="icon-frame__image"
-            draggable={false}
-            onError={() => setFailedUrl(imageUrl)}
-          />
-        ) : (
-          <span
-            className="icon-frame__letter"
-            style={
-              site.icon.source === 'text'
-                ? ({ '--icon-text-length': Array.from(site.icon.text).length } as CSSProperties)
-                : undefined
-            }
-          >
-            {site.icon.source === 'text'
-              ? site.icon.text
-              : (Array.from(site.title.trim())[0]?.toUpperCase() ?? '')}
-          </span>
-        )}
-      </IconArtwork>
+      {hasImage && imageUrl ? (
+        <IconArtwork
+          key={identity}
+          identity={identity}
+          src={imageUrl}
+          normalize={normalize}
+          onError={() => setFailedUrl(imageUrl)}
+        />
+      ) : loading ? null : (
+        <span
+          className="icon-frame__letter"
+          style={
+            site.icon.source === 'text'
+              ? ({ '--icon-text-length': Array.from(site.icon.text).length } as CSSProperties)
+              : undefined
+          }
+        >
+          {site.icon.source === 'text'
+            ? site.icon.text
+            : (Array.from(site.title.trim())[0]?.toUpperCase() ?? '')}
+        </span>
+      )}
     </IconFrame>
   );
 }

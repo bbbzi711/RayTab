@@ -7,7 +7,7 @@ body {
 }
 
 .desktop-workspace {
-  --home-motion: 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  --home-motion: 280ms var(--ease-standard);
   height: 100dvh;
   padding: 118px clamp(48px, 6vw, 112px) 0;
   transition: padding-top var(--home-motion);
@@ -499,7 +499,7 @@ body {
   border: 1px solid var(--glass-drawer-border);
   border-radius: 16px;
   background: var(--glass-drawer-surface);
-  color: var(--dialog-text);
+  color: var(--preferences-text);
   box-shadow: var(--elevation-popover);
   backdrop-filter: blur(26px) saturate(165%);
   transform: translateX(-50%);

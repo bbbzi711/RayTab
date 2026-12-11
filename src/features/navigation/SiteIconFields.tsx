@@ -376,7 +376,7 @@ export function SiteIconFields({
                 <IconPalette
                   id={id}
                   background={field.value}
-                  onChange={field.onChange}
+                  onChange={draft.editBackground}
                   busy={busy}
                 />
               )}

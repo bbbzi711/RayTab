@@ -35,6 +35,56 @@ async function isAnimatedIcon(file: Blob) {
   return false;
 }
 
+// The decoder still checks the compressed pixels and CRCs. Reject truncated chunks
+// here so an incomplete large PNG cannot displace the original ICO.
+function completePng(view: DataView, start: number, end: number) {
+  let hasPixels = false;
+  for (let chunk = start + 33; chunk + 12 <= end;) {
+    const length = view.getUint32(chunk);
+    const tag = view.getUint32(chunk + 4);
+    chunk += 12 + length;
+    if (chunk > end) return false;
+    if (tag === 0x49444154 && length) hasPixels = true; // IDAT
+    if (tag === 0x49454e44) return hasPixels && length === 0 && chunk === end; // IEND
+  }
+  return false;
+}
+
+/** ICO directory dimensions encode 256 as zero. DIB frames stay with the native decoder. */
+export async function extractLargestIcoPng(file: Blob): Promise<Blob> {
+  const view = new DataView(await file.arrayBuffer());
+  if (view.byteLength < 6 || view.getUint16(0, true) !== 0 || view.getUint16(2, true) !== 1)
+    return file;
+  const count = view.getUint16(4, true);
+  const directoryEnd = 6 + count * 16;
+  if (directoryEnd > view.byteLength) return file;
+  let best: { offset: number; length: number; area: number } | undefined;
+  for (let entry = 6; entry < directoryEnd; entry += 16) {
+    const length = view.getUint32(entry + 8, true);
+    const offset = view.getUint32(entry + 12, true);
+    if (!length || offset < directoryEnd || offset + length > view.byteLength) return file;
+    if (
+      length < 33 ||
+      view.getUint32(offset) !== 0x89504e47 ||
+      view.getUint32(offset + 4) !== 0x0d0a1a0a
+    )
+      continue;
+    const width = view.getUint8(entry) || 256;
+    const height = view.getUint8(entry + 1) || 256;
+    if (
+      view.getUint32(offset + 8) !== 13 ||
+      view.getUint32(offset + 12) !== 0x49484452 ||
+      view.getUint32(offset + 16) !== width ||
+      view.getUint32(offset + 20) !== height ||
+      !completePng(view, offset, offset + length)
+    )
+      return file;
+    const area = width * height;
+    if (!best || area > best.area) best = { offset, length, area };
+  }
+  return best ? file.slice(best.offset, best.offset + best.length, 'image/png') : file;
+}
+
 export function validateImageFile(file: Blob) {
   if (!file.type.startsWith('image/'))
     throw new AppError('messages.chooseAValidImageFilePngJpegWebpIcoOrSvg');

@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures';
+import { expect, test } from './fixtures';
 
 test('Popup reads the current tab and saves its title and full URL to the new tab page', async ({
   newTab,
@@ -37,4 +37,31 @@ test('Popup reads the current tab and saves its title and full URL to the new ta
   await newTab.reload();
   await expect(saved).toHaveAttribute('href', url);
   await expect(saved.locator('img')).toBeVisible();
+});
+
+test('Popup previews and persists the curated background without fetching artwork', async ({
+  newTab,
+  context,
+  background,
+}) => {
+  const url = 'https://www.zhihu.com/';
+  await context.route(url, (route) =>
+    route.request().isNavigationRequest()
+      ? route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>收藏知乎</title>' })
+      : route.fallback(),
+  );
+  const current = await context.newPage();
+  await current.goto(url);
+  const popup = await context.newPage();
+  await current.bringToFront();
+  await popup.goto(new URL('popup.html', background.url()).href);
+  await expect(popup.getByTestId('site-icon').locator('img')).toBeVisible();
+  await expect(popup.getByTestId('site-icon')).toHaveCSS('background-color', 'rgb(0, 132, 255)');
+  await popup.getByRole('button', { name: '添加网站', exact: true }).click();
+  await expect(popup.getByRole('status')).toContainText('已添加网站');
+  await newTab.reload();
+  await expect(newTab.getByRole('link', { name: '收藏知乎' }).getByTestId('site-icon')).toHaveCSS(
+    'background-color',
+    'rgb(0, 132, 255)',
+  );
 });

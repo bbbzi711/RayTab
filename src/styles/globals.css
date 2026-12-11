@@ -89,37 +89,33 @@
 
   --surface-popover: rgba(252, 253, 255, 0.88);
   --surface-divider: rgba(15, 23, 42, 0.085);
-  --surface-text: var(--preferences-text);
-  --surface-focus: var(--preferences-accent);
 
   /*
-   * Theme & Wallpaper-Adaptive Homepage HUD Liquid Glass Tokens
-   * Light theme uses airy translucent frosted mist on dark wallpapers and crisp crystal glass on light zones.
-   * Dark theme uses deep smoked obsidian glass consistently.
+   * Wallpaper-Adaptive Homepage HUD Liquid Glass Tokens
+   * Adapts strictly to wallpaper brightness (data-backdrop-tone) so dark/scenic wallpapers stay airy and consistent.
    */
-  --hud-surface: rgba(15, 23, 42, 0.28);
-  --hud-surface-hover: rgba(15, 23, 42, 0.38);
-  --hud-surface-focus: rgba(15, 23, 42, 0.46);
-  --hud-border: rgba(255, 255, 255, 0.24);
-  --hud-highlight: rgba(255, 255, 255, 0.3);
+  --hud-surface: rgba(15, 23, 42, 0.32);
+  --hud-surface-hover: rgba(15, 23, 42, 0.42);
+  --hud-surface-focus: rgba(15, 23, 42, 0.52);
+  --hud-border: rgba(255, 255, 255, 0.15);
+  --hud-highlight: rgba(255, 255, 255, 0.16);
   --hud-shadow: 0 14px 38px -10px rgba(0, 0, 0, 0.34), 0 2px 10px rgba(0, 0, 0, 0.16);
   --hud-ink: #ffffff;
-  --hud-ink-muted: rgba(255, 255, 255, 0.8);
-  --hud-pill-hover: rgba(255, 255, 255, 0.14);
-  --hud-pill-active: rgba(255, 255, 255, 0.24);
-  --hud-pill-active-ring: rgba(255, 255, 255, 0.28);
-  --hud-divider: rgba(255, 255, 255, 0.2);
+  --hud-ink-muted: rgba(255, 255, 255, 0.78);
+  --hud-pill-hover: rgba(255, 255, 255, 0.12);
+  --hud-pill-active: rgba(255, 255, 255, 0.2);
+  --hud-pill-active-ring: rgba(255, 255, 255, 0.22);
+  --hud-divider: rgba(255, 255, 255, 0.16);
 
   /* Icon Surfaces */
   --icon-image-surface: rgba(255, 255, 255, 0.94);
   --letter-ink: #ffffff;
-  --icon-folder-surface: rgba(255, 255, 255, 0.2);
-  --icon-folder-border: rgba(255, 255, 255, 0.3);
-  --icon-folder-mark: rgba(255, 255, 255, 0.9);
+  --icon-folder-surface: rgba(18, 23, 38, 0.44);
+  --icon-folder-border: rgba(255, 255, 255, 0.16);
+  --icon-folder-mark: rgba(255, 255, 255, 0.88);
 
-  --search-border-focus: rgba(255, 255, 255, 0.46);
-  --search-shadow-focus:
-    0 18px 44px -10px rgba(0, 0, 0, 0.48), 0 0 0 1.5px var(--search-border-focus);
+  --search-border-focus: var(--hud-border);
+  --search-shadow-focus: 0 18px 44px -10px rgba(0, 0, 0, 0.44), 0 2px 10px rgba(0, 0, 0, 0.18);
 
   /* Elevation & Motion */
   --elevation-popover:
@@ -134,10 +130,10 @@
     border-color var(--motion-standard) var(--ease-standard),
     color var(--motion-standard) var(--ease-standard),
     box-shadow var(--motion-standard) var(--ease-standard);
-  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 
   /* Dialog & Segmented Controls */
-  --dialog-text: var(--preferences-text);
   --dialog-shadow:
     0 28px 72px -14px rgba(15, 23, 42, 0.24), 0 8px 24px rgba(15, 23, 42, 0.08),
     inset 0 1px 0 var(--glass-drawer-highlight);
@@ -159,58 +155,36 @@
   text-rendering: optimizeLegibility;
 }
 
-/* Bright Wallpaper or Explicit Light Theme -> Crystal Frosted Light Glass */
-:root[data-theme='light'],
+/* Bright Wallpaper -> Soft Frosted Light Glass (no chalky white rim) */
 :root[data-backdrop-tone='light'] {
-  --hud-surface: rgba(255, 255, 255, 0.58);
-  --hud-surface-hover: rgba(255, 255, 255, 0.74);
-  --hud-surface-focus: rgba(255, 255, 255, 0.86);
-  --hud-border: rgba(255, 255, 255, 0.84);
-  --hud-highlight: rgba(255, 255, 255, 0.96);
-  --hud-shadow: 0 12px 32px -10px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --hud-surface: rgba(255, 255, 255, 0.62);
+  --hud-surface-hover: rgba(255, 255, 255, 0.76);
+  --hud-surface-focus: rgba(255, 255, 255, 0.88);
+  --hud-border: rgba(15, 23, 42, 0.08);
+  --hud-highlight: rgba(255, 255, 255, 0.42);
+  --hud-shadow: 0 12px 32px -10px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.05);
   --hud-ink: #0f172a;
-  --hud-ink-muted: rgba(15, 23, 42, 0.64);
-  --hud-pill-hover: rgba(15, 23, 42, 0.065);
-  --hud-pill-active: rgba(15, 23, 42, 0.11);
-  --hud-pill-active-ring: rgba(15, 23, 42, 0.09);
-  --hud-divider: rgba(15, 23, 42, 0.12);
-  --search-border-focus: rgba(37, 99, 235, 0.5);
-  --search-shadow-focus:
-    0 16px 38px -10px rgba(15, 23, 42, 0.18), 0 0 0 2px var(--search-border-focus);
-  --icon-folder-surface: rgba(255, 255, 255, 0.66);
-  --icon-folder-border: rgba(255, 255, 255, 0.86);
+  --hud-ink-muted: rgba(15, 23, 42, 0.62);
+  --hud-pill-hover: rgba(15, 23, 42, 0.06);
+  --hud-pill-active: rgba(15, 23, 42, 0.1);
+  --hud-pill-active-ring: rgba(15, 23, 42, 0.08);
+  --hud-divider: rgba(15, 23, 42, 0.1);
+  --search-border-focus: var(--hud-border);
+  --search-shadow-focus: 0 16px 38px -10px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --icon-folder-surface: rgba(255, 255, 255, 0.68);
+  --icon-folder-border: rgba(15, 23, 42, 0.08);
   --icon-folder-mark: #334155;
   --elevation-icon: 0 6px 18px -5px rgba(15, 23, 42, 0.16), 0 1px 4px rgba(15, 23, 42, 0.07);
   --elevation-icon-hover: 0 12px 26px -5px rgba(15, 23, 42, 0.22), 0 3px 8px rgba(15, 23, 42, 0.1);
 }
 
-/* Panel, Dialog & HUD Theme Tokens — Dark */
-:root,
-:root[data-backdrop-tone='light'],
-:root[data-backdrop-tone='dark'] {
+/* Panel & Dialog Theme Tokens — Dark */
+:root {
   @variant dark {
     color-scheme: dark;
     --background: #10141f;
     --foreground: #f4f7fb;
-    --hud-surface: rgba(12, 16, 28, 0.58);
-    --hud-surface-hover: rgba(16, 21, 36, 0.7);
-    --hud-surface-focus: rgba(14, 19, 32, 0.78);
-    --hud-border: rgba(255, 255, 255, 0.14);
-    --hud-highlight: rgba(255, 255, 255, 0.14);
-    --hud-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.26);
-    --hud-ink: #f8fafc;
-    --hud-ink-muted: rgba(248, 250, 252, 0.68);
-    --hud-pill-hover: rgba(255, 255, 255, 0.1);
-    --hud-pill-active: rgba(255, 255, 255, 0.18);
-    --hud-pill-active-ring: rgba(255, 255, 255, 0.2);
-    --hud-divider: rgba(255, 255, 255, 0.14);
     --icon-image-surface: rgba(241, 245, 249, 0.91);
-    --icon-folder-surface: rgba(18, 23, 38, 0.56);
-    --icon-folder-border: rgba(255, 255, 255, 0.16);
-    --icon-folder-mark: rgba(241, 245, 249, 0.84);
-    --search-border-focus: rgba(96, 165, 250, 0.55);
-    --search-shadow-focus:
-      0 18px 44px -10px rgba(0, 0, 0, 0.56), 0 0 0 1.5px var(--search-border-focus);
     --preferences-accent: #60a5fa;
     --preferences-primary: #3b82f6;
     --preferences-accent-foreground: #ffffff;
@@ -315,7 +289,7 @@
   a:focus-visible,
   input:focus-visible,
   select:focus-visible {
-    outline: 2px solid var(--surface-focus);
+    outline: 2px solid var(--preferences-accent);
     outline-offset: 3px;
   }
 }
@@ -387,6 +361,10 @@
   min-width: 0;
   min-height: 0;
   place-items: center;
+}
+.site-icon-frame--loading,
+.site-icon-frame:has(.icon-artwork[data-artwork-pending]) {
+  visibility: hidden;
 }
 .icon-artwork > img {
   width: 100%;
@@ -540,10 +518,10 @@
   overflow: hidden;
 }
 .ray-workspace[data-state='open'] {
-  animation: workspace-enter 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: workspace-enter 240ms var(--ease-standard);
 }
 .ray-workspace[data-state='closed'] {
-  animation: workspace-exit 150ms cubic-bezier(0.4, 0, 1, 1);
+  animation: workspace-exit 150ms var(--ease-exit);
 }
 @keyframes workspace-enter {
   from {
@@ -560,11 +538,10 @@
 @keyframes group-stage-enter {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
 }
 .group-stage-animated {
-  animation: group-stage-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: group-stage-enter 140ms var(--ease-standard);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -647,7 +624,7 @@
   backdrop-filter: blur(34px) saturate(180%);
 }
 .folder-dialog .add-site-card {
-  --add-site-ink: var(--dialog-text);
+  --add-site-ink: var(--preferences-text);
 }
 .folder-dialog .add-site-icon {
   background: var(--glass-card-surface);
@@ -718,24 +695,11 @@
   position: relative;
   backdrop-filter: blur(14px) saturate(140%);
 }
-.site-icon-frame--glass:not(:has([data-artwork-tile='true']))::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  border: 1px solid rgba(255, 255, 255, 0.45);
+.site-icon-frame--glass:has(.icon-artwork[data-artwork-surface='dark']) {
+  --icon-image-surface: rgba(24, 24, 27, 0.92);
 }
 .site-icon-frame--letter {
   backdrop-filter: blur(18px) saturate(150%);
-}
-.site-icon-frame--letter::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  border: 1px solid rgba(255, 255, 255, 0.2);
 }
 
 .site-card-main:hover .folder-preview {
@@ -745,7 +709,7 @@
 .site-card-main .icon-frame,
 .add-site-icon {
   transition:
-    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 190ms var(--ease-standard),
     var(--glass-transition);
 }
 .site-card-main:active :is(.folder-preview, .icon-frame--interactive),

@@ -15,7 +15,7 @@ import { DeleteGroupDialog, NameDialog } from '@/features/navigation/NavigationD
 import { SearchBar } from '@/features/search/SearchBar';
 import { listGroups, type Group, type GroupIconName, type RayState } from '@/storage/model';
 import { selectEffectiveSettings, startRayTabStore, useRayTabStore } from '@/storage/store';
-import { Clock } from '@/widgets/clock/Clock';
+import { Clock } from '@/components/Clock';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm-dialog';
