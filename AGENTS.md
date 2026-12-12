@@ -1,30 +1,13 @@
-# RayTab AGENTS.md
+# RayTab
 
-RayTab 是基于 WXT + React + TypeScript 的浏览器新标签页扩展（Chrome/Edge MV3，Firefox MV2）。
+RayTab 是以网站图标管理为核心的 WXT + React + TypeScript 新标签页扩展。
 
-## 常用命令
+调整功能或交互前，先看[产品方向](docs/product.md)。涉及既有取舍时查阅[重要决策](docs/decisions.md)。
 
-```sh
-pnpm run typecheck
-pnpm run format:check
-pnpm test
-pnpm run build          # test:e2e 依赖此构建产物
-pnpm run build:firefox
-pnpm run test:e2e       # 单文件：pnpm run test:e2e e2e/navigation.spec.ts
-```
-
-## 核心目录
-
-- 扩展入口与构建：`wxt.config.ts`、`src/entrypoints/`
-- 界面组件与主题：`src/components/`、`src/styles/globals.css`、`src/styles/home.css`
-- 业务模块：`src/features/`（`navigation`、`appearance`、`settings`、`search`、`data`）
-- 存储与同步：`src/storage/repository.ts`、`src/sync/core/engine.ts`
-- 隔离浏览器 E2E：`e2e/browser.ts`、`playwright.config.ts`
-
-## 注意事项
-
-- **状态与数据**：持久化修改先走 `Repository` 事务再更新 Zustand；外部/导入数据经 Zod 校验；保留旧版本数据与备份的兼容读取。
-- **隐私与同步**：同步凭证禁止写入日志、普通缓存或未授权服务；保留 Web Locks 本机互斥与远端 ETag/SHA 校验。
-- **文案**：产品文案放在 `src/locales/`，`zh-CN` 与 `en` 的键必须保持一致（由 `tests/i18n.test.ts` 校验）。
-- **验证与边界**：改动后按影响面跑类型、格式、测试与构建，禁止通过跳过用例或削弱断言掩盖失败；未经明确要求不修改依赖、不提交或推送代码（获准提交时使用中文 Conventional Commits）。
-- **分支与发布**：日常在 `dev` 开发；合入 `main` 优先走 `dev -> main` PR 并等待 `Validate RayTab` 通过后再合并，合并后在 `main` 打与 `package.json` 一致的 `vX.Y.Z` 标签触发发布。
+- 界面复用 `src/components/ui/` 和全局主题变量。基础控件样式在共享组件中维护。
+- 持久化修改先提交 Repository 事务，成功后再更新 Zustand。
+- 同步凭据仅保存在本机，不进入备份、日志或普通缓存。权限和网络请求遵循[隐私说明](PRIVACY.md)。
+- E2E 加载已构建的 Chrome 扩展，运行前先执行 `pnpm run build`。
+- 不在 `main` 上直接开发。获准提交时使用中文 Conventional Commits。
+- 优先通过 PR 合入 `main`，等待 `Validate RayTab` 通过后再合并。
+- 获准发布后，在 `main` 打与 `package.json` 版本一致的 `vX.Y.Z` 标签。
