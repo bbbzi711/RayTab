@@ -131,7 +131,7 @@
   "syncDirtyHelp": "Save connection changes to resume syncing.",
   "syncing": "Syncing…",
   "lastSync": "Last successful sync: {{date}}",
-  "syncRetry": "Automatic retry {{count}}. Next attempt no earlier than {{date}}",
+  "syncRetry": "Next automatic retry at {{date}}",
   "disconnect": "Clear connection",
   "syncConfirm": {
     "disconnect": {
@@ -147,13 +147,12 @@
       "description": "This will replace {{scope}} in the cloud backup with the versions on this device."
     }
   },
-  "conflicts": "Unresolved conflicts",
-  "disconnectWithCopies": "This removes the saved connection and its recoverable local changes from this device.",
+  "disconnectWithCopies": "This removes the saved connection and its recoverable changes from this device.",
   "changeConnectionTitle": "Switch sync connections?",
-  "changeConnectionWithCopies": "Switching removes recoverable local changes from the current connection.",
+  "changeConnectionWithCopies": "Switching removes recoverable changes from the current connection.",
   "savedLocalValue": "Local copy: {{value}}",
   "adoptedRemoteValue": "Used at sync: {{value}}",
-  "localCopies": "Recoverable local changes",
+  "localCopies": "Recoverable changes",
   "restoreLocalVersion": "Restore local version",
   "dismissCopy": "Dismiss",
   "restoredLocalVersion": "Local version restored",
@@ -172,12 +171,9 @@
     "group": "Group",
     "order": "Order",
     "cardSize": "Card size",
-    "iconRatio": "Icon size ratio"
+    "iconRatio": "Icon size ratio",
+    "deletion": "Edit before deletion"
   },
-  "localValue": "Local: {{value}}",
-  "remoteValue": "Remote: {{value}}",
-  "keepLocal": "Keep local",
-  "useRemote": "Use remote",
   "importBookmarks": "Import bookmarks",
   "chooseBookmarkFile": "Choose a bookmarks HTML file.",
   "noBookmarks": "Preview the bookmarks before importing.",
@@ -205,7 +201,7 @@
   "restoreMode": "Restore mode",
   "mergeRestore": "Merge restore",
   "replaceRestore": "Replace restore",
-  "mergeHelp": "Keep the newer records.",
+  "mergeHelp": "Keep the latest edits and deletions while preserving settings on this device.",
   "replaceModeHelp": "Replace local groups and settings within the scope of the backup.",
   "replaceTitle": "Replace data from this backup?",
   "replaceHelp": "This replaces local groups and settings. Content absent from the backup cannot be recovered.",
@@ -238,11 +234,6 @@
   "deleteActiveEngineDescription": "Search will use {{name}} after deletion.",
   "deleteEngineDraftDescription": "Unsaved changes to this engine will also be discarded.",
   "webDavSync": "WebDAV sync",
-  "webDavMigration": "Sync now uses WebDAV. Download an older backup from your GitHub or Gitee repository and import it via Restore → Local file.",
-  "legacyConflictResolved": "Selected version applied on this device",
-  "discardLegacyConflictsTitle": "Discard pending changes from the old connection and connect to WebDAV?",
-  "discardLegacyConflictsHelp": "Connecting will clear the pending versions stored on this device. You can go back to resolve the conflicts or download a backup from your original repository first.",
-  "discardLegacyConflicts": "Discard and connect",
   "configureConnection": "Connect to cloud",
   "manageConnection": "Connection settings",
   "syncNow": "Sync now",
@@ -255,5 +246,9 @@
   "restoreAction": "Restore",
   "replaceCloud": "Replace cloud data with local data",
   "cloudReplaced": "Cloud backup replaced with local data",
-  "syncPublicScope": "groups and settings"
+  "syncPublicScope": "groups and settings",
+  "discardAndConnect": "Discard and connect",
+  "syncPaused": "Automatic sync paused. Fix the issue and select Sync now to resume.",
+  "restoreCopy": "Restore copy",
+  "restoredCopy": "Copy restored"
 }

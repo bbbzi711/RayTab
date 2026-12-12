@@ -258,7 +258,6 @@ async function loadImage(
     if (!cache) {
       let blob: Blob | undefined;
       if (display.resourceId) {
-        // Private resources are read through the unlocked repository session only.
         const { repository } = await import('@/storage/repository');
         blob = await repository.resource(display.resourceId);
       } else if (display.remoteUrl) {

@@ -1,5 +1,6 @@
 {
   "errors": {
+    "unsupportedLocalData": "本地数据格式无效或版本不受支持，原数据已保留。请使用原版本导出备份。",
     "localRead": "本地数据暂时无法读取。请重试；不要清除浏览器数据。",
     "model": {
       "groupRequired": "缺少分组记录",
@@ -20,18 +21,16 @@
     },
     "sync": {
       "conflictChanged": "冲突已变化，请刷新后重试",
-      "confirmDiscardLegacyConflicts": "旧连接还有待处理的冲突。请先选择要保留的版本，或重新保存并确认放弃。",
       "invalidRemoteResponse": "同步服务返回的数据格式无效，请检查服务响应后重试。",
-      "invalidConflict": "无法识别当前冲突数据，原数据未改变",
+      "missingFolder": "请确认 WebDAV 目标文件夹已创建，并检查服务器地址。",
       "unauthorized": "WebDAV 认证失败（HTTP {{status}}，{{method}}）。请核对用户名和密码。如果服务商要求应用密码，请使用应用密码。",
       "forbidden": "服务器禁止此操作（HTTP {{status}}，{{method}}）。请检查目标文件或文件夹权限、应用授权及服务限制。",
       "webdavUrlRequired": "WebDAV 服务器地址无效。请编辑连接并粘贴云盘提供的 HTTPS 地址；坚果云请使用 https://dav.jianguoyun.com/dav/。",
       "httpsRequired": "同步仅支持 HTTPS 地址，请编辑连接后重试。",
       "redirectBlocked": "同步服务要求跳转，已停止请求以保护凭据和备份。请编辑连接，填写服务提供的最终 HTTPS 地址。",
-      "strongETagRequired": "WebDAV 服务器需要提供强 ETag，才能安全更新已有备份。"
+      "strongETagRequired": "服务器未提供可用的版本标识或文件锁。可以读取备份，无法安全覆盖。请改用新文件路径或支持文件锁的服务。"
     },
     "remoteStatus": "远端服务返回 {{status}}",
-    "missingBackupResource": "备份需要的资源 {{id}} 不存在",
     "invalidInput": "输入格式不正确，请检查后重试"
   },
   "clock": {

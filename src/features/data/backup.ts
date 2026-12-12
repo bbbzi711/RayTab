@@ -3,19 +3,15 @@ import { z } from '@/lib/zod';
 import {
   catalogLimits,
   emptyGroup,
+  groupSchema,
   rayStateSchema,
   spaceDataSchema,
   spaceSettingsSchema,
   spaceResourceIds,
   type RayState,
   type SpaceData,
+  type Tombstone,
 } from '@/storage/model';
-import {
-  groupContentsSchema,
-  unpackGroups,
-  upgradeSettings,
-  upgradeV4Space,
-} from '@/storage/upgrade-local';
 import { reconcileMergedContainers, type ContainerRecovery } from '@/storage/merge-containers';
 
 export const resourceSchema = z.object({
@@ -38,37 +34,37 @@ const payloadSchema = z
           message: 'messages.anImageResourceIsMissingNoChangesWereSaved',
         });
   });
-const headerSchema = z.object({
-  format: z.literal('raytab-backup'),
-  createdAt: z.string().datetime(),
-});
 export const backupSchema = z.object({
-  createdAt: headerSchema.shape.createdAt,
-  payload: payloadSchema.optional(),
+  createdAt: z.string().datetime(),
+  payload: payloadSchema,
 });
 export type BackupDocument = z.infer<typeof backupSchema>;
 
-const sectionSchema = z.object({
-  settings: spaceSettingsSchema,
-  resources: z.array(resourceSchema),
-  tombstones: spaceDataSchema.shape.tombstones,
-});
-const portableSchema = headerSchema.extend({
-  version: z.union([z.literal(4), z.literal(5)]),
-  coverage: z.enum(['normal', 'all', 'private']),
-  groups: z
-    .array(
-      z.union([
-        z.object({ protection: z.literal('password') }),
-        z.object({ protection: z.literal('none'), legacyProfile: z.literal(true) }),
-        groupContentsSchema.safeExtend({
-          protection: z.literal('none'),
-          legacyProfile: z.undefined().optional(),
-        }),
-      ]),
-    )
-    .max(catalogLimits.groups),
-  preferences: sectionSchema.optional(),
+// The v4 wire format groups records by parent. Reject unknown sections before restoring or syncing.
+const groupContentsSchema = z
+  .strictObject({
+    protection: z.literal('none'),
+    group: groupSchema.strict(),
+    folders: spaceDataSchema.shape.folders,
+    sites: spaceDataSchema.shape.sites,
+  })
+  .refine(
+    ({ group, folders, sites }) =>
+      group.id !== emptyGroup.id &&
+      folders.every((item) => item.groupId === group.id) &&
+      sites.every((item) => item.groupId === group.id),
+  );
+const portableSchema = z.strictObject({
+  format: z.literal('raytab-backup'),
+  version: z.literal(4),
+  coverage: z.literal('normal'),
+  createdAt: backupSchema.shape.createdAt,
+  groups: z.array(groupContentsSchema).max(catalogLimits.groups),
+  preferences: z.strictObject({
+    settings: spaceSettingsSchema.strict(),
+    resources: z.array(resourceSchema),
+    tombstones: spaceDataSchema.shape.tombstones,
+  }),
 });
 
 export async function createBackup(state: RayState, resources: Map<string, Blob>) {
@@ -93,11 +89,9 @@ export async function createBackup(state: RayState, resources: Map<string, Blob>
 }
 
 export function encodeBackup({ createdAt, payload }: BackupDocument) {
-  if (!payload) throw new AppError('messages.noCompatibleBackupData');
-  const groups: (z.infer<typeof groupContentsSchema> & { protection: 'none' })[] =
-    payload.data.groups
-      .filter((group) => group.id !== emptyGroup.id)
-      .map((group) => ({ protection: 'none', group, folders: [], sites: [] }));
+  const groups: z.infer<typeof groupContentsSchema>[] = payload.data.groups
+    .filter((group) => group.id !== emptyGroup.id)
+    .map((group) => ({ protection: 'none', group, folders: [], sites: [] }));
   const byId = new Map(groups.map((entry) => [entry.group.id, entry]));
   for (const folder of payload.data.folders) byId.get(folder.groupId)!.folders.push(folder);
   for (const site of payload.data.sites) byId.get(site.groupId)!.sites.push(site);
@@ -124,50 +118,21 @@ export function parseBackup(input: unknown): BackupDocument {
       throw new AppError('messages.theBackupFileIsNotValidJson');
     }
   }
-  const invalid = () => new AppError('messages.theBackupFormatIsInvalidOrItsVersionIsUnsupported');
-  const header = headerSchema.extend({ version: z.number().int() }).safeParse(value);
-  if (!header.success) throw invalid();
-  const { version, createdAt } = header.data;
-  if (version === 4 || (version === 5 && typeof value === 'object' && value && 'groups' in value)) {
-    const parsed = portableSchema.safeParse(value);
-    if (!parsed.success) throw invalid();
-    const { coverage, groups, preferences } = parsed.data;
-    const ordinary = groups.flatMap((entry) => ('group' in entry ? [entry] : []));
-    if ((coverage !== 'private') !== Boolean(preferences) || (!preferences && ordinary.length))
-      throw invalid();
-    if (!preferences) return { createdAt };
-    return {
-      createdAt,
-      payload: payloadSchema.parse({
-        ...preferences,
-        data: unpackGroups(ordinary, preferences.tombstones),
-      }),
-    };
-  }
-  if (version === 5 && typeof value === 'object' && value && 'data' in value)
-    return { createdAt, payload: payloadSchema.parse(value) };
-  const legacy = headerSchema
-    .extend({
-      version: z.union([z.literal(2), z.literal(3), z.literal(5)]),
-      spaces: z.object({ normal: z.unknown().optional(), private: z.unknown().optional() }),
-    })
-    .safeParse(value);
-  if (!legacy.success) throw invalid();
-  const { normal } = legacy.data.spaces;
-  if (normal === undefined) {
-    if (legacy.data.spaces.private === undefined) throw invalid();
-    return { createdAt };
-  }
-  if (version !== 2) return { createdAt, payload: payloadSchema.parse(normal) };
-  const old = z
-    .object({ data: z.unknown(), settings: z.unknown(), resources: z.array(resourceSchema) })
-    .parse(normal);
+  const parsed = portableSchema.safeParse(value);
+  if (!parsed.success)
+    throw new AppError('messages.theBackupFormatIsInvalidOrItsVersionIsUnsupported');
+  const { createdAt, groups, preferences } = parsed.data;
   return {
     createdAt,
     payload: payloadSchema.parse({
-      data: upgradeV4Space(old.data),
-      settings: upgradeSettings(old.settings),
-      resources: old.resources,
+      settings: preferences.settings,
+      resources: preferences.resources,
+      data: {
+        groups: groups.length ? groups.map((item) => item.group) : [emptyGroup],
+        folders: groups.flatMap((item) => item.folders),
+        sites: groups.flatMap((item) => item.sites),
+        tombstones: preferences.tombstones,
+      },
     }),
   };
 }
@@ -179,51 +144,64 @@ export function restoreBackup(
 ) {
   const state = structuredClone(current);
   let recovery: ContainerRecovery | undefined;
-  if (payload) {
-    if (mode === 'replace') state.data = payload.data;
-    else {
-      const merged = mergeSpace(state.data, payload.data);
-      state.data = merged.data;
-      recovery = merged.recovery;
-    }
+  if (mode === 'replace') {
+    state.data = payload.data;
     state.settings = payload.settings;
-    const folders = new Map(state.data.folders.map((folder) => [folder.id, folder.groupId]));
-    state.local.selectedFolder = Object.fromEntries(
-      Object.entries(state.local.selectedFolder).filter(
-        ([groupId, folderId]) => folderId && folders.get(folderId) === groupId,
-      ),
-    );
-    if (!state.data.groups.some((group) => group.id === state.local.activeGroup))
-      state.local.activeGroup = state.data.groups[0].id;
+  } else {
+    const merged = mergeSpace(state.data, payload.data);
+    state.data = merged.data;
+    recovery = merged.recovery;
+  }
+  const folders = new Map(state.data.folders.map((folder) => [folder.id, folder.groupId]));
+  state.local.selectedFolder = Object.fromEntries(
+    Object.entries(state.local.selectedFolder).filter(
+      ([groupId, folderId]) => folderId && folders.get(folderId) === groupId,
+    ),
+  );
+  if (!state.data.groups.some((group) => group.id === state.local.activeGroup))
+    state.local.activeGroup = state.data.groups[0].id;
+  let resources = payload.resources;
+  if (mode === 'merge') {
+    const existing = spaceResourceIds(current.data, current.settings);
+    const needed = spaceResourceIds(state.data, state.settings);
+    resources = resources.filter(({ id }) => needed.has(id) && !existing.has(id));
   }
   return {
     state: rayStateSchema.parse(state),
-    resources: decodeResources(payload?.resources ?? []),
+    resources: decodeResources(resources),
     recovery,
   };
 }
 
 function mergeSpace(local: SpaceData, incoming: SpaceData) {
-  const merge = <T extends { id: string; updatedAt: number }>(a: T[], b: T[]) => {
+  const deleted = new Map<string, Tombstone>();
+  for (const item of [...local.tombstones, ...incoming.tombstones]) {
+    const key = item.entity + ':' + item.id;
+    const previous = deleted.get(key);
+    if (!previous || previous.deletedAt < item.deletedAt) deleted.set(key, item);
+  }
+  const merge = <T extends { id: string; updatedAt: number }>(
+    entity: Tombstone['entity'],
+    a: T[],
+    b: T[],
+  ) => {
     const records = new Map(a.map((item) => [item.id, item]));
     for (const item of b)
       if (!records.has(item.id) || records.get(item.id)!.updatedAt < item.updatedAt)
         records.set(item.id, item);
-    return [...records.values()];
+    return [...records.values()].filter((item) => {
+      const key = entity + ':' + item.id;
+      const deletion = deleted.get(key);
+      if (!deletion) return true;
+      if (deletion.deletedAt >= item.updatedAt) return false;
+      deleted.delete(key);
+      return true;
+    });
   };
-  const tombstones = merge(
-    local.tombstones.map((item) => ({ ...item, updatedAt: item.deletedAt })),
-    incoming.tombstones.map((item) => ({ ...item, updatedAt: item.deletedAt })),
-  ).map(({ updatedAt: _, ...item }) => item);
-  const deleted = new Set(tombstones.map((item) => `${item.entity}:${item.id}`));
-  return reconcileMergedContainers({
-    groups: merge(local.groups, incoming.groups).filter((item) => !deleted.has(`group:${item.id}`)),
-    folders: merge(local.folders, incoming.folders).filter(
-      (item) => !deleted.has(`folder:${item.id}`),
-    ),
-    sites: merge(local.sites, incoming.sites).filter((item) => !deleted.has(`site:${item.id}`)),
-    tombstones,
-  });
+  const groups = merge('group', local.groups, incoming.groups);
+  const folders = merge('folder', local.folders, incoming.folders);
+  const sites = merge('site', local.sites, incoming.sites);
+  return reconcileMergedContainers({ groups, folders, sites, tombstones: [...deleted.values()] });
 }
 
 export function decodeResources(input: z.infer<typeof resourceSchema>[]) {

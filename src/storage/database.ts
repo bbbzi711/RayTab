@@ -2,7 +2,6 @@ import { AppError } from '@/lib/errors';
 import type { IDBPObjectStore } from 'idb';
 import { openRayDatabase, RAY_DATABASE_NAME, type RayDatabase } from './connection';
 import { createInitialState, rayStateSchema, spaceResourceIds, type RayState } from './model';
-import { upgradeLocalState } from './upgrade-local';
 
 export type RepositoryCommit = { revision: number; resourceIds: string[] };
 
@@ -16,9 +15,12 @@ export function createRepository(
     store: IDBPObjectStore<RayDatabase, ('state' | 'resources')[], 'state', 'readwrite'>,
   ) {
     const saved = await store.get('current');
-    if (saved && typeof saved === 'object' && 'schemaVersion' in saved && saved.schemaVersion === 7)
-      return rayStateSchema.parse(saved);
-    const state = saved === undefined ? createInitialState() : upgradeLocalState(saved);
+    if (saved !== undefined) {
+      const parsed = rayStateSchema.safeParse(saved);
+      if (!parsed.success) throw new AppError('errors.unsupportedLocalData');
+      return parsed.data;
+    }
+    const state = createInitialState();
     await store.put(state, 'current');
     return state;
   }

@@ -131,7 +131,7 @@
   "syncDirtyHelp": "保存连接更改后可同步。",
   "syncing": "同步中…",
   "lastSync": "上次成功：{{date}}",
-  "syncRetry": "自动重试 {{count}} 次，下次不早于 {{date}}",
+  "syncRetry": "下次自动重试时间为 {{date}}",
   "disconnect": "清除连接",
   "syncConfirm": {
     "disconnect": {
@@ -147,13 +147,12 @@
       "description": "云端备份中的{{scope}}将替换为本机版本。"
     }
   },
-  "conflicts": "待处理冲突",
-  "disconnectWithCopies": "这会清除本机保存的连接和可恢复的本机改动。",
+  "disconnectWithCopies": "这会清除本机保存的连接和可恢复的改动。",
   "changeConnectionTitle": "更换同步连接？",
-  "changeConnectionWithCopies": "更换连接会清除当前连接下可恢复的本机改动。",
+  "changeConnectionWithCopies": "更换连接会清除当前连接下可恢复的改动。",
   "savedLocalValue": "本机副本：{{value}}",
   "adoptedRemoteValue": "同步时采用：{{value}}",
-  "localCopies": "可恢复的本机改动",
+  "localCopies": "可恢复的改动",
   "restoreLocalVersion": "恢复本机版本",
   "dismissCopy": "忽略",
   "restoredLocalVersion": "已恢复本机版本",
@@ -172,12 +171,9 @@
     "group": "分组",
     "order": "顺序",
     "cardSize": "卡片大小",
-    "iconRatio": "图标比例"
+    "iconRatio": "图标比例",
+    "deletion": "删除前的改动"
   },
-  "localValue": "本机：{{value}}",
-  "remoteValue": "远端：{{value}}",
-  "keepLocal": "保留本机",
-  "useRemote": "采用远端",
   "importBookmarks": "导入书签",
   "chooseBookmarkFile": "请选择书签 HTML 文件。",
   "noBookmarks": "请先预览可导入的书签。",
@@ -205,7 +201,7 @@
   "restoreMode": "恢复方式",
   "mergeRestore": "合并恢复",
   "replaceRestore": "替换恢复",
-  "mergeHelp": "较新的记录优先。",
+  "mergeHelp": "按时间合并网站、分组、文件夹和删除记录，保留本机设置。",
   "replaceModeHelp": "替换备份范围内的本机分组和设置。",
   "replaceTitle": "确定要替换恢复？",
   "replaceHelp": "这将替换本地分组和设置。备份中没有的内容将无法恢复。",
@@ -238,11 +234,6 @@
   "deleteActiveEngineDescription": "删除后将使用 {{name}} 搜索。",
   "deleteEngineDraftDescription": "该引擎尚未保存的修改也会被放弃。",
   "webDavSync": "WebDAV 同步",
-  "webDavMigration": "同步已改用 WebDAV。旧备份可从 GitHub 或 Gitee 仓库下载，再通过「恢复 → 本地文件」导入。",
-  "legacyConflictResolved": "已在本机应用所选版本",
-  "discardLegacyConflictsTitle": "放弃旧同步的待处理更改并连接 WebDAV？",
-  "discardLegacyConflictsHelp": "连接后，保存在本机的待选版本将被清除。你可以先返回处理冲突，或先从原仓库下载备份。",
-  "discardLegacyConflicts": "放弃并连接",
   "configureConnection": "连接云端",
   "manageConnection": "连接设置",
   "syncNow": "立即同步",
@@ -255,5 +246,9 @@
   "restoreAction": "恢复",
   "replaceCloud": "用本机数据替换云端",
   "cloudReplaced": "已用本机数据替换云端备份",
-  "syncPublicScope": "分组和设置"
+  "syncPublicScope": "分组和设置",
+  "discardAndConnect": "放弃并连接",
+  "syncPaused": "自动同步已暂停。处理后点「立即同步」即可恢复。",
+  "restoreCopy": "恢复副本",
+  "restoredCopy": "已恢复副本"
 }

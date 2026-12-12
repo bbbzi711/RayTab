@@ -1,5 +1,6 @@
 {
   "errors": {
+    "unsupportedLocalData": "Local data is invalid or unsupported. It has been preserved. Export a backup using the original version.",
     "localRead": "Local data could not be read. Retry without clearing browser data.",
     "model": {
       "groupRequired": "Missing group record",
@@ -20,18 +21,16 @@
     },
     "sync": {
       "conflictChanged": "This conflict changed. Refresh and try again.",
-      "confirmDiscardLegacyConflicts": "The old connection still has pending conflicts. Choose the versions to keep, or save again and confirm that you want to discard them.",
       "invalidRemoteResponse": "The sync service returned an invalid response. Check the service and try again.",
-      "invalidConflict": "This conflict could not be recognized. Existing data was not changed.",
+      "missingFolder": "Check the WebDAV address and make sure the destination folder exists.",
       "unauthorized": "WebDAV authentication failed (HTTP {{status}}, {{method}}). Check your username and password. Use an app password if your service requires one.",
       "forbidden": "The server forbids this operation (HTTP {{status}}, {{method}}). Check the target file or folder permissions, app authorization and service restrictions.",
       "webdavUrlRequired": "The WebDAV server URL is invalid. Edit the connection and paste the HTTPS URL provided by your cloud service. For Nutstore, use https://dav.jianguoyun.com/dav/.",
       "httpsRequired": "Sync requires an HTTPS URL. Edit the connection and try again.",
       "redirectBlocked": "The sync service requested a redirect. The request was stopped to protect credentials and backups. Edit the connection using the final HTTPS URL provided by the service.",
-      "strongETagRequired": "The WebDAV server must provide a strong ETag to safely update the existing backup."
+      "strongETagRequired": "No usable version tag or file lock is available. The backup can be read but cannot be overwritten safely. Choose a new file path or a server with locking."
     },
     "remoteStatus": "The remote service returned {{status}}",
-    "missingBackupResource": "Required backup resource {{id}} is missing",
     "invalidInput": "The input is invalid. Check it and try again."
   },
   "clock": {

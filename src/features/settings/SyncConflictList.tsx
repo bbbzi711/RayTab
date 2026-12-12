@@ -8,6 +8,7 @@ import type { SyncConflict } from '@/sync/core/merge';
 import { SettingsSection } from './SettingsControls';
 
 const fieldLabels: Record<string, string> = {
+  deletion: 'settings.copyFields.deletion',
   title: 'messages.name',
   name: 'messages.name',
   url: 'messages.url',
@@ -120,98 +121,77 @@ export function SyncConflictList({
   onResolve: (conflict: SyncConflict, choice: 'local' | 'remote') => void;
 }) {
   const { t } = useTranslation();
-  const normal = useRayTabStore((store) => store.state?.data);
+  const data = useRayTabStore((store) => store.state?.data);
   const names = useMemo(() => {
     const names = new Map<string, string>();
-    for (const item of normal?.groups ?? []) names.set(item.id, item.name);
-    for (const item of normal?.folders ?? []) names.set(item.id, item.name);
-    for (const item of normal?.sites ?? []) names.set(item.id, item.title);
+    for (const item of data?.groups ?? []) names.set(item.id, item.name);
+    for (const item of data?.folders ?? []) names.set(item.id, item.name);
+    for (const item of data?.sites ?? []) names.set(item.id, item.title);
     return names;
-  }, [normal]);
-  const sections = [
-    { title: 'settings.localCopies', items: conflicts.filter((item) => item.applied) },
-    { title: 'settings.conflicts', items: conflicts.filter((item) => !item.applied) },
-  ];
-  return sections.map(
-    ({ title, items }) =>
-      items.length > 0 && (
-        <SettingsSection key={title} title={t(title)}>
-          <div className="sync-conflicts">
-            {items.map((item) => {
-              const copy = item.applied === 'remote';
-              const field = fieldLabel(item.field, t);
-              const name =
-                item.id === 'settings'
-                  ? t('settings.title')
-                  : (names.get(item.id) ?? t('settings.copyFields.' + item.entity));
-              const title =
-                item.field === '*' || !field ? name : t('settings.copyTitle', { name, field });
-              return (
-                <div className="sync-conflict" role="group" aria-label={title} key={item.key}>
-                  <strong className="wrap-anywhere">{title}</strong>
-                  <CandidateValues item={item} names={names} />
-                  <div className="settings-form-actions">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="form-action"
-                      disabled={disabled}
-                      onClick={() => onResolve(item, 'local')}
-                    >
-                      {t(copy ? 'settings.restoreLocalVersion' : 'settings.keepLocal')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={copy ? 'ghost' : 'outline'}
-                      size="form-action"
-                      disabled={disabled}
-                      onClick={() => onResolve(item, 'remote')}
-                    >
-                      {t(copy ? 'settings.dismissCopy' : 'settings.useRemote')}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </SettingsSection>
-      ),
+  }, [data]);
+  return (
+    <SettingsSection title={t('settings.localCopies')}>
+      <div className="sync-conflicts">
+        {conflicts.map((item) => {
+          const alternative = item.applied === 'local' ? 'remote' : 'local';
+          const field = fieldLabel(item.field, t);
+          const name =
+            item.id === 'settings'
+              ? t('settings.title')
+              : (names.get(item.id) ?? t('settings.copyFields.' + item.entity));
+          const title =
+            item.field === '*' || !field ? name : t('settings.copyTitle', { name, field });
+          return (
+            <div className="sync-conflict" role="group" aria-label={title} key={item.key}>
+              <strong className="wrap-anywhere">{title}</strong>
+              <CandidateValues item={item} names={names} />
+              <div className="settings-form-actions">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="form-action"
+                  disabled={disabled}
+                  onClick={() => onResolve(item, alternative)}
+                >
+                  {t(
+                    item.field === 'deletion'
+                      ? 'settings.restoreCopy'
+                      : 'settings.restoreLocalVersion',
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="form-action"
+                  disabled={disabled}
+                  onClick={() => onResolve(item, item.applied)}
+                >
+                  {t('settings.dismissCopy')}
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </SettingsSection>
   );
 }
 
 function CandidateValues({ item, names }: { item: SyncConflict; names: Map<string, string> }) {
   const { t } = useTranslation();
-  const local = asRecord(item.local);
-  const remote = asRecord(item.remote);
-  // Old conflicts saved both complete settings objects. Show only the settings that differed.
-  const changedFields =
-    item.id === 'settings' && item.field === '*' && local && remote
-      ? [...new Set([...Object.keys(local), ...Object.keys(remote)])].filter(
-          (field) => JSON.stringify(local[field]) !== JSON.stringify(remote[field]),
-        )
-      : undefined;
-  const describe = (value: unknown) =>
-    changedFields
-      ? changedFields
-          .map((field) =>
-            t('settings.copyTitle', {
-              name: fieldLabel(field, t),
-              field: summarize(field, asRecord(value)?.[field], t, names),
-            }),
-          )
-          .join(' / ')
-      : summarize(item.field, value, t, names);
+  if (item.field === 'deletion')
+    return (
+      <small className="wrap-anywhere">
+        {summarize(item.field, item.local ?? item.remote, t, names)}
+      </small>
+    );
   return (
     <div>
       <small>
-        {t(item.applied ? 'settings.savedLocalValue' : 'settings.localValue', {
-          value: describe(item.local),
-        })}
+        {t('settings.savedLocalValue', { value: summarize(item.field, item.local, t, names) })}
       </small>
       <small>
-        {t(item.applied ? 'settings.adoptedRemoteValue' : 'settings.remoteValue', {
-          value: describe(item.remote),
-        })}
+        {t('settings.adoptedRemoteValue', { value: summarize(item.field, item.remote, t, names) })}
       </small>
     </div>
   );

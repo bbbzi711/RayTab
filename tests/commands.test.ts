@@ -136,3 +136,31 @@ it('renames and reorders groups and migrates folder children and root sites when
   expect(space.folders).toMatchObject([{ id: 'folder', groupId: target.id }]);
   expect(space.tombstones).toMatchObject([{ id: home, entity: 'group' }]);
 });
+
+it('appends imported sites in order and applies batched icons without clobbering concurrent edits', () => {
+  const state = createPopulatedState();
+  const groupId = state.local.activeGroup;
+  const items = Array.from({ length: 1000 }, (_, i) => ({
+    title: String(i),
+    url: 'https://icons.test/' + i,
+    folder: 'Docs',
+    path: ['Docs'],
+  }));
+  applyCommand(state, { type: 'import-bookmarks', groupId, items });
+  expect(state.data.folders).toMatchObject([{ name: 'Docs', order: 3 }]);
+  const imported = state.data.sites.slice(3);
+  expect(imported.map((site) => site.order)).toEqual(items.map((_, i) => i));
+  const [first, second, third] = imported;
+  first.icon = { source: 'resource', resourceId: 'manual' };
+  second.url = 'https://changed.test/';
+  third.iconBackground = { mode: 'color', color: '#123456' };
+  const updates = new Map(
+    imported.map((site) => [site.id, { origin: 'https://icons.test', resourceId: 'asset' }]),
+  );
+  applyCommand(state, { type: 'hydrate-icons', updates });
+  expect(first.icon).toMatchObject({ resourceId: 'manual' });
+  expect(second.icon).toEqual({ source: 'auto' });
+  expect(third.icon).toMatchObject({ resourceId: 'asset' });
+  expect(third.iconBackground).toEqual({ mode: 'color', color: '#123456' });
+  expect(rayStateSchema.safeParse(state).success).toBe(true);
+});

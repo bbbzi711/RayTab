@@ -78,8 +78,6 @@ export const siteIconSchema = z.discriminatedUnion('source', [
 ]);
 export const siteIconBackgroundSchema = z.union([
   z.object({ mode: z.literal('auto') }),
-  // Read existing saved/backup data at the validation boundary; current output is always solid.
-  z.object({ mode: z.literal('transparent') }).transform(() => ({ mode: 'auto' as const })),
   z.object({ mode: z.literal('color'), color: colorSchema }),
 ]);
 export type SiteIconConfig = z.infer<typeof siteIconSchema>;
@@ -99,7 +97,7 @@ export const siteSchema = z.object({
   iconBackground: siteIconBackgroundSchema,
   order: z.number().int().nonnegative(),
 });
-export const tombstoneSchema = z.object({
+const tombstoneSchema = z.object({
   id: idSchema,
   entity: z.enum(['group', 'folder', 'site']),
   deletedAt: timestampSchema,
@@ -142,7 +140,7 @@ export const catalogLimits = {
 } as const;
 export const spaceDataSchema = z
   .object({
-    // Older snapshots can contain an empty navigation placeholder alongside real groups.
+    // The empty navigation placeholder does not count towards the group limit.
     groups: z.array(groupSchema).max(catalogLimits.groups + 1),
     folders: z.array(folderSchema).max(catalogLimits.folders),
     sites: z.array(siteSchema).max(catalogLimits.sites),
@@ -169,7 +167,7 @@ export const spaceDataSchema = z
         issue('errors.model.missingSiteFolder');
     }
   });
-export const localStateSchema = z.object({
+const localStateSchema = z.object({
   activeGroup: idSchema,
   selectedFolder: z.record(idSchema, idSchema.nullable()),
   homeMode: z.enum(['focus', 'navigation']).default('navigation'),

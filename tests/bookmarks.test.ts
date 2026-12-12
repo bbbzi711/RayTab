@@ -31,3 +31,18 @@ describe('bookmark import', () => {
     expect(deduplicateBookmarks(incoming, saved, 'keep-all')).toEqual(incoming);
   });
 });
+
+it('decodes nested folders, inline text, apostrophes and HTML entities without truncating URLs', () => {
+  const html = `<DL><DT><H3>Top &amp; more</H3><DL><DT><H3>Sub</H3><DL>
+ <DT><A HREF = "https://b.test/o'reilly?x=1&amp;y=2#ref">O&#39;Reilly <b>Docs</b></A>
+ </DL></DL><DT><A href='https://c.test/'></A></DL>`;
+  expect(parseBookmarkHtml(html)).toEqual([
+    {
+      title: "O'Reilly Docs",
+      url: "https://b.test/o'reilly?x=1&y=2#ref",
+      folder: 'Top & more / Sub',
+      path: ['Top & more', 'Sub'],
+    },
+    { title: 'c.test', url: 'https://c.test/', path: [] },
+  ]);
+});

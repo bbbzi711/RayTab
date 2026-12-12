@@ -48,7 +48,7 @@ export function BackupRestore({ report }: { report: DraftReporter }) {
   });
   const { isSubmitting, errors } = form.formState;
   const { document: backup, mode, file } = form.watch();
-  const data = backup?.payload?.data;
+  const data = backup?.payload.data;
   useDraftStatus('backup-restore', Boolean(file?.length || backup), isSubmitting, report);
   function clearRestore() {
     form.resetField('file');
@@ -128,7 +128,6 @@ export function BackupRestore({ report }: { report: DraftReporter }) {
           {t('settings.previewBackup')}
         </Button>
       </div>
-      {backup && !data && <p>{t('messages.noCompatibleBackupData')}</p>}
       {data && (
         <div className="data-preview">
           <div className="data-preview-content">
