@@ -10,7 +10,7 @@ import {
 } from '@/features/data/backup';
 import { repository } from '@/storage/repository';
 import { spaceResourceIds } from '@/storage/model';
-import { upgradeSyncStatus, isCurrentConflict, type SyncStatus } from './status';
+import { syncStatusSchema, type SyncStatus } from './status';
 export type { SyncStatus } from './status';
 import { conflictResourceId } from './conflict-assets';
 import type { ContainerRecovery } from '@/storage/merge-containers';
@@ -18,34 +18,22 @@ import {
   applyConflictValue,
   mergeSettings,
   mergeSpaceData,
-  reconcileMergeConflicts,
   syncConflictSchema,
   type SyncConflict,
 } from './merge';
 import { createWebDavProvider, resolveWebDavFileUrl } from '../providers/webdav';
-import { automaticSyncInterval, nextAutomaticSyncAt } from '../schedule';
+import { nextAutomaticSyncAt } from '../schedule';
 import { SyncProviderError, syncConnectionSchema, type SyncConnection } from '../providers/types';
 
 const storedSyncConfigSchema = z.object({
   connection: syncConnectionSchema,
   automatic: z.boolean(),
 });
-const legacyGitConfigSchema = z.object({
-  connection: z.object({ type: z.enum(['github', 'gitee']) }),
-});
-const migrationMarker = { needsWebDavMigration: true } as const;
-const storedSyncSetupSchema = z
-  .union([storedSyncConfigSchema, z.object({ needsWebDavMigration: z.literal(true) })])
-  .optional();
 export type SyncConfig = z.infer<typeof storedSyncConfigSchema>;
 const CONFIG_KEY = 'raytab-sync-config';
 const BASELINE_KEY = 'raytab-sync-baseline';
 const STATUS_KEY = 'raytab-sync-status';
 const SYNC_LOCK = 'raytab-sync';
-const recoveryCopyId = syncConflictSchema
-  .pick({ applied: true, key: true, id: true, field: true })
-  .required();
-
 export class SyncBusyError extends AppError {
   constructor() {
     super('messages.anotherPageIsSyncingTryAgainShortly');
@@ -60,80 +48,50 @@ export class InvalidSyncConfigError extends AppError {
   }
 }
 
-async function readStoredSyncConfig(
-  ownsLock = false,
-): Promise<ReturnType<typeof storedSyncSetupSchema.safeParse>> {
-  const raw: unknown = (await browser.storage.local.get(CONFIG_KEY))[CONFIG_KEY];
-  const setup = storedSyncSetupSchema.safeParse(raw);
-  if (setup.success || !legacyGitConfigSchema.safeParse(raw).success) return setup;
-  // Re-read under the writer lock so a late migration cannot erase a new WebDAV connection.
-  if (!ownsLock) return withSyncLock(() => readStoredSyncConfig(true), { wait: true });
-  const rawStatus: unknown = (await browser.storage.local.get(STATUS_KEY))[STATUS_KEY];
-  // Unresolved choices can refer to images held only in this target's baseline.
-  // Keep unrecognized metadata recoverable as well, while still retiring its credentials.
-  const pending = z
-    .object({ schemaVersion: z.literal(1).optional(), conflicts: z.array(z.unknown()) })
-    .optional()
-    .safeParse(rawStatus);
-  await browser.storage.local.set({
-    [CONFIG_KEY]: migrationMarker,
-    ...(pending.success &&
-      (pending.data?.conflicts.length
-        ? { [STATUS_KEY]: pending.data }
-        : { [BASELINE_KEY]: null, [STATUS_KEY]: { schemaVersion: 1, conflicts: [] } })),
-  });
-  return { success: true, data: migrationMarker };
+export async function loadSyncConfig(): Promise<SyncConfig | undefined> {
+  const raw = (await browser.storage.local.get(CONFIG_KEY))[CONFIG_KEY];
+  const config = storedSyncConfigSchema.nullish().safeParse(raw);
+  if (!config.success) throw new InvalidSyncConfigError();
+  return config.data ?? undefined;
 }
 
-// A second tab may have created a new recoverable edit since the confirmation opened.
-// Only inspect copy identities so a damaged legacy configuration can still be cleared.
+// Recheck all pending choices under the lock in case another tab added a copy.
 async function confirmDiscardedCopies(expected: string[] = []) {
-  const status = (await browser.storage.local.get(STATUS_KEY))[STATUS_KEY];
-  const entries = z.object({ conflicts: z.array(z.unknown()) }).safeParse(status);
-  const keys = entries.success
-    ? entries.data.conflicts.flatMap((value) => {
-        const copy = recoveryCopyId.safeParse(value);
-        return copy.success && isCurrentConflict(copy.data) ? [copy.data.key] : [];
-      })
-    : [];
+  const { conflicts } = await loadSyncStatus();
   const confirmed = new Set(expected);
-  if (keys.length !== confirmed.size || keys.some((key) => !confirmed.has(key)))
+  if (conflicts.length !== confirmed.size || conflicts.some((item) => !confirmed.has(item.key)))
     throw new AppError('errors.sync.conflictChanged');
 }
 
 export async function saveSyncConfig(
   config: SyncConfig,
-  {
-    discardLegacyConflicts = false,
-    discardCopyKeys,
-  }: { discardLegacyConflicts?: boolean; discardCopyKeys?: string[] } = {},
+  { discardCopyKeys }: { discardCopyKeys?: string[] } = {},
 ) {
   return withSyncLock(async () => {
     const persisted = storedSyncConfigSchema.parse(config);
     const nextTarget = syncTarget(persisted.connection);
-    const previous = await readStoredSyncConfig(true);
-    const replacingLegacy =
-      previous.success && previous.data && 'needsWebDavMigration' in previous.data;
-    if (discardLegacyConflicts && !replacingLegacy)
-      throw new AppError('messages.dataChangedInAnotherPageTryAgain');
-    if (replacingLegacy && !discardLegacyConflicts && (await readSyncStatus()).conflicts.length)
-      throw new AppError('errors.sync.confirmDiscardLegacyConflicts');
     let previousTarget: string | undefined;
     try {
-      if (previous.success && previous.data && 'connection' in previous.data)
-        previousTarget = syncTarget(previous.data.connection);
+      const previous = await loadSyncConfig();
+      if (previous) previousTarget = syncTarget(previous.connection);
     } catch (reason) {
       // An invalid saved address must remain replaceable with a valid connection.
-      if (!(reason instanceof SyncProviderError && reason.code === 'invalid')) throw reason;
+      if (
+        !(reason instanceof InvalidSyncConfigError) &&
+        !(reason instanceof SyncProviderError && reason.code === 'invalid')
+      )
+        throw reason;
     }
     const changedTarget = previousTarget !== nextTarget;
     if (changedTarget) await confirmDiscardedCopies(discardCopyKeys);
+    const status: SyncStatus = changedTarget
+      ? { schemaVersion: 1, conflicts: [] }
+      : await loadSyncStatus();
+    clearSyncFailure(status);
     await browser.storage.local.set({
       [CONFIG_KEY]: persisted,
-      ...(changedTarget && {
-        [BASELINE_KEY]: null,
-        [STATUS_KEY]: { schemaVersion: 1, conflicts: [] } satisfies SyncStatus,
-      }),
+      [STATUS_KEY]: status,
+      ...(changedTarget && { [BASELINE_KEY]: null }),
     });
   });
 }
@@ -146,32 +104,6 @@ export function syncTarget(connection: SyncConnection) {
   ]);
 }
 
-async function readSyncSetup(ownsLock = false): Promise<{
-  config?: SyncConfig;
-  needsWebDavMigration: boolean;
-}> {
-  const config = await readStoredSyncConfig(ownsLock);
-  if (!config.success) throw new InvalidSyncConfigError();
-  if (!config.data) return { needsWebDavMigration: false };
-  if ('needsWebDavMigration' in config.data) return migrationMarker;
-  return { config: config.data, needsWebDavMigration: false };
-}
-export function loadSyncSetup() {
-  return readSyncSetup();
-}
-
-export async function loadSyncConfig(): Promise<SyncConfig | undefined> {
-  return (await loadSyncSetup()).config;
-}
-export async function setAutomaticSync(automatic: boolean) {
-  return withSyncLock(async () => {
-    const stored = await readStoredSyncConfig(true);
-    if (!stored.success) throw new InvalidSyncConfigError();
-    if (!stored.data || !('connection' in stored.data))
-      throw new AppError('messages.saveASyncConnectionFirst');
-    await browser.storage.local.set({ [CONFIG_KEY]: { ...stored.data, automatic } });
-  });
-}
 export async function clearSyncConfig({ discardCopyKeys }: { discardCopyKeys?: string[] } = {}) {
   return withSyncLock(async () => {
     await confirmDiscardedCopies(discardCopyKeys);
@@ -179,12 +111,8 @@ export async function clearSyncConfig({ discardCopyKeys }: { discardCopyKeys?: s
   });
 }
 export async function loadSyncStatus(): Promise<SyncStatus> {
-  await readStoredSyncConfig();
-  return readSyncStatus();
-}
-
-async function readSyncStatus(): Promise<SyncStatus> {
-  return upgradeSyncStatus((await browser.storage.local.get(STATUS_KEY))[STATUS_KEY]);
+  const raw = (await browser.storage.local.get(STATUS_KEY))[STATUS_KEY];
+  return raw === undefined ? { schemaVersion: 1, conflicts: [] } : syncStatusSchema.parse(raw);
 }
 
 async function loadBaseline() {
@@ -199,41 +127,12 @@ async function loadBaseline() {
         .optional(),
     })
     .parse(raw);
-  const document = parseBackup(saved.document);
-  return document.payload ? { ...saved, document } : undefined;
-}
-function retainConflictResources(
-  document: BackupDocument,
-  conflicts: SyncConflict[],
-  baseline?: BackupDocument,
-) {
-  const normal = document.payload;
-  if (!normal) return;
-  const ids = spaceResourceIds(normal.data, normal.settings);
-  for (const conflict of conflicts) {
-    // New copies own their assets locally. Legacy choices can still depend on the baseline.
-    if (conflict.applied) continue;
-    for (const value of [conflict.local, conflict.remote]) {
-      const id = conflictResourceId(conflict, value);
-      if (id) ids.add(id);
-    }
-  }
-  const resources = new Map(
-    [...(baseline?.payload?.resources ?? []), ...normal.resources].map((resource) => [
-      resource.id,
-      resource,
-    ]),
-  );
-  normal.resources = [...ids].map((id) => {
-    const resource = resources.get(id);
-    if (!resource) throw new AppError('errors.backup.missingResource', { id });
-    return resource;
-  });
+  return { ...saved, document: parseBackup(saved.document) };
 }
 
 export function synchronize(mode: 'auto' | 'push' | 'pull' = 'auto', expectedTarget?: string) {
   return withSyncLock(async () => {
-    const { config } = await readSyncSetup(true);
+    const config = await loadSyncConfig();
     if (!config) throw new AppError('messages.saveASyncConnectionFirst');
     if (expectedTarget && syncTarget(config.connection) !== expectedTarget)
       throw new AppError('messages.dataChangedInAnotherPageTryAgain');
@@ -242,9 +141,11 @@ export function synchronize(mode: 'auto' | 'push' | 'pull' = 'auto', expectedTar
 }
 export function synchronizeAutomatically() {
   return withSyncLock(async () => {
-    const { config } = await readSyncSetup(true);
-    if (!config?.automatic || nextAutomaticSyncAt(await readSyncStatus()) > Date.now()) return;
-    return synchronizeUnlocked('auto', config, automaticSyncInterval);
+    const config = await loadSyncConfig();
+    if (!config?.automatic) return;
+    const status = await loadSyncStatus();
+    if (status.automaticPaused || nextAutomaticSyncAt(status) > Date.now()) return;
+    return synchronizeUnlocked('auto', config);
   });
 }
 
@@ -257,19 +158,14 @@ function sameBackupContent(left: BackupDocument, right: BackupDocument) {
   );
 }
 
-async function synchronizeUnlocked(
-  mode: 'auto' | 'push' | 'pull',
-  config: SyncConfig,
-  retryDelay?: number,
-) {
+async function synchronizeUnlocked(mode: 'auto' | 'push' | 'pull', config: SyncConfig) {
   try {
     const provider = createWebDavProvider(config.connection);
     const snapshot = await repository.snapshot();
-    const saved = await loadBaseline();
-    const previousStatus = await readSyncStatus();
+    const saved = mode === 'auto' ? await loadBaseline() : undefined;
+    const previousStatus = await loadSyncStatus();
     const target = syncTarget(config.connection);
-    const eligible = mode === 'auto' && previousStatus.conflicts.every((item) => item.applied);
-    const verified = eligible && saved?.verified?.target === target ? saved.verified : undefined;
+    const verified = saved?.verified?.target === target ? saved.verified : undefined;
     let local;
     if (!verified || verified.revision !== snapshot.state.revision)
       local = await createBackup(snapshot.state, snapshot.resources);
@@ -279,20 +175,14 @@ async function synchronizeUnlocked(
       if (!unchanged || !saved.version)
         throw new AppError('messages.theRemoteContentWasUpdatedByAnotherDevice');
       await assertLocalRevision(snapshot.state.revision);
-      return await saveSuccess(
-        saved.document,
-        saved.version,
-        target,
-        snapshot.state.revision,
-        previousStatus.conflicts,
-      );
+      return await saveSuccess(saved.document, saved.version, target, snapshot.state.revision);
     }
     if (!remoteFile && mode === 'pull')
       throw new AppError('messages.thereIsNoRemoteBackupToRestore');
     const remote = remoteFile && parseBackup(remoteFile.content);
     const revision = snapshot.state.revision;
     local ??= await createBackup(snapshot.state, snapshot.resources);
-    if (eligible && remote?.payload && sameBackupContent(local, remote)) {
+    if (mode === 'auto' && remote && sameBackupContent(local, remote)) {
       await assertLocalRevision(revision);
       return await saveSuccess(remote, remoteFile!.version, target, revision);
     }
@@ -305,16 +195,15 @@ async function synchronizeUnlocked(
       await assertLocalRevision(revision);
       return await saveSuccess(local, version, target, revision);
     }
-    if (!remote.payload) throw new AppError('messages.noCompatibleBackupData');
     if (mode === 'pull') {
       const restored = restoreBackup(snapshot.state, remote, 'replace');
       const state = await repository.restore(restored.state, restored.resources, revision);
       return await saveSuccess(remote, remoteFile!.version, target, state.revision);
     }
     const baseline = saved?.document;
-    const merged = mergeSpaceData(baseline?.payload?.data, local.payload.data, remote.payload.data);
+    const merged = mergeSpaceData(baseline?.payload.data, local.payload.data, remote.payload.data);
     const settings = mergeSettings(
-      baseline?.payload?.settings,
+      baseline?.payload.settings,
       local.payload.settings,
       remote.payload.settings,
     );
@@ -323,9 +212,11 @@ async function synchronizeUnlocked(
     // A later collision on the same field must not replace an earlier recoverable edit.
     // Replaying a failed restore of the same local revision reuses the same copy.
     const localAssets = new Map(local.payload.resources.map((asset) => [asset.id, asset]));
-    const newConflicts = incomingConflicts.map((item) => {
-      const assetId = conflictResourceId(item, item.local);
-      const asset = assetId ? localAssets.get(assetId) : undefined;
+    const remoteAssets = new Map(remote.payload.resources.map((asset) => [asset.id, asset]));
+    const conflicts = incomingConflicts.map((item) => {
+      const fromRemote = item.applied === 'local';
+      const assetId = conflictResourceId(item, fromRemote ? item.remote : item.local);
+      const asset = assetId ? (fromRemote ? remoteAssets : localAssets).get(assetId) : undefined;
       if (assetId && !asset) throw new AppError('errors.backup.missingResource', { id: assetId });
       return {
         ...item,
@@ -333,65 +224,69 @@ async function synchronizeUnlocked(
         ...(asset && { assets: [asset] }),
       };
     });
-    const reconciled = reconcileMergeConflicts(merged.data, [
-      ...previousConflicts.filter((item) => !item.applied),
-      ...newConflicts,
-    ]);
-    const conflicts = reconciled.conflicts;
-    const recovery = merged.recovery ?? reconciled.recovery;
-    const resources = new Map(
-      [...remote.payload.resources, ...local.payload.resources].map((asset) => [asset.id, asset]),
-    );
+    const recovery = merged.recovery;
+    const resources = new Map([...remoteAssets, ...localAssets]);
+    const ids = spaceResourceIds(merged.data, settings.settings);
     const document = {
       createdAt: local.createdAt,
       payload: {
-        data: reconciled.data,
+        data: merged.data,
         settings: settings.settings,
-        resources: [...resources.values()],
+        resources: [...ids].map((id) => {
+          const asset = resources.get(id);
+          if (!asset) throw new AppError('errors.backup.missingResource', { id });
+          return asset;
+        }),
       },
     };
-    retainConflictResources(document, conflicts, baseline);
     const restored = restoreBackup(snapshot.state, document, 'replace');
     await assertLocalRevision(snapshot.state.revision);
-    const version = await provider.write(
-      JSON.stringify(encodeBackup(document)),
-      remoteFile?.version ?? null,
-    );
-    // Both stores must survive an interrupted worker. Keep the losing values durably on
-    // this device before replacing them in IndexedDB, even if saving the baseline later fails.
-    const copies = conflicts.filter((item) => item.applied);
-    if (copies.length) {
+    // Preserve both local and remote edits before overwriting either store.
+    if (conflicts.length) {
       await browser.storage.local.set({
         [STATUS_KEY]: {
           ...previousStatus,
-          conflicts: mergeConflictHistory(previousConflicts, copies),
+          conflicts: mergeConflictHistory(previousConflicts, conflicts),
         },
       });
     }
+    const version = sameBackupContent(document, remote)
+      ? remoteFile!.version
+      : await provider.write(JSON.stringify(encodeBackup(document)), remoteFile!.version);
     const state = await repository.restore(restored.state, restored.resources, revision);
-    const result = await saveSuccess(
-      document,
-      version,
-      target,
-      state.revision,
-      conflicts,
-      recovery,
-    );
+    const result = await saveSuccess(document, version, target, state.revision, recovery);
     return { ...result, recovery };
   } catch (error) {
-    const previous = await readSyncStatus();
-    const retryCount = Math.min((previous.retryCount ?? 0) + 1, 8);
-    const retryAt = Date.now() + (retryDelay ?? Math.min(2 ** retryCount, 60) * 60_000);
+    const previous = await loadSyncStatus();
+    const transient =
+      (error instanceof SyncProviderError && error.code === 'network') ||
+      (error instanceof AppError &&
+        [
+          'messages.theRemoteContentWasUpdatedByAnotherDevice',
+          'messages.localDataChangedDuringSyncTryAgain',
+        ].includes(error.translationKey));
+    const status = { ...previous };
+    clearSyncFailure(status);
+    status.lastError = serializeSyncFailure(error, config);
+    if (config.automatic) {
+      if (transient) {
+        status.retryCount = Math.min((previous.retryCount ?? 0) + 1, 6);
+        const retryAt = Date.now() + Math.min(2 ** status.retryCount, 60) * 60_000;
+        status.nextRetryAt = new Date(Math.max(nextAutomaticSyncAt(status), retryAt)).toISOString();
+      } else status.automaticPaused = true;
+    }
     await browser.storage.local.set({
-      [STATUS_KEY]: {
-        ...previous,
-        lastError: serializeSyncFailure(error, config),
-        retryCount,
-        nextRetryAt: new Date(Math.max(nextAutomaticSyncAt(previous), retryAt)).toISOString(),
-      } satisfies SyncStatus,
+      [STATUS_KEY]: status,
     });
     throw error;
   }
+}
+
+function clearSyncFailure(status: SyncStatus) {
+  delete status.lastError;
+  delete status.nextRetryAt;
+  delete status.retryCount;
+  delete status.automaticPaused;
 }
 
 function serializeSyncFailure(error: unknown, config?: SyncConfig): StoredError {
@@ -420,10 +315,10 @@ async function assertLocalRevision(revision: number) {
     throw new AppError('messages.localDataChangedDuringSyncTryAgain');
 }
 
-async function withSyncLock<T>(task: () => Promise<T>, { wait = false } = {}) {
+async function withSyncLock<T>(task: () => Promise<T>) {
   if (!globalThis.navigator?.locks)
     throw new AppError('messages.thisBrowserDoesNotSupportWebLocksSafeSyncIsUnavailable');
-  return navigator.locks.request(SYNC_LOCK, { mode: 'exclusive', ifAvailable: !wait }, (lock) => {
+  return navigator.locks.request(SYNC_LOCK, { mode: 'exclusive', ifAvailable: true }, (lock) => {
     if (!lock) throw new SyncBusyError();
     return task();
   });
@@ -431,22 +326,17 @@ async function withSyncLock<T>(task: () => Promise<T>, { wait = false } = {}) {
 
 export function resolveSyncConflict(expected: SyncConflict, choice: 'local' | 'remote') {
   return withSyncLock(async () => {
-    const status = await readSyncStatus();
+    const status = await loadSyncStatus();
     const expectedConflict = syncConflictSchema.parse(expected);
     const index = status.conflicts.findIndex((conflict) => conflict.key === expectedConflict.key);
     const conflict = status.conflicts[index];
     if (!conflict || JSON.stringify(conflict) !== JSON.stringify(expectedConflict))
       throw new AppError('errors.sync.conflictChanged');
-    if (choice !== (conflict.applied ?? 'local')) {
+    if (choice !== conflict.applied) {
       const snapshot = await repository.snapshot();
       const state = snapshot.state;
       applyConflictValue(state, conflict, conflict[choice]);
-      const baseline = await loadBaseline();
-      const resources = new Map([
-        ...decodeResources(baseline?.document.payload?.resources ?? []),
-        ...decodeResources(conflict.assets ?? []),
-        ...snapshot.resources,
-      ]);
+      const resources = new Map([...decodeResources(conflict.assets ?? []), ...snapshot.resources]);
       await repository.restore(state, resources, snapshot.state.revision);
     }
     status.conflicts.splice(index, 1);
@@ -459,17 +349,13 @@ async function saveSuccess(
   version: string | null,
   target: string,
   revision: number,
-  conflicts: SyncConflict[] = [],
   recovery?: ContainerRecovery,
 ) {
-  const previous = await readSyncStatus();
-  conflicts = mergeConflictHistory(
-    previous.conflicts.filter((item) => item.applied),
-    conflicts,
-  );
+  const previous = await loadSyncStatus();
+  const { conflicts } = previous;
   const retainedRecovery =
     recovery ??
-    (document.payload?.data.groups.some((group) => group.id === previous.recovery?.groupId)
+    (document.payload.data.groups.some((group) => group.id === previous.recovery?.groupId)
       ? previous.recovery
       : undefined);
   await browser.storage.local.set({

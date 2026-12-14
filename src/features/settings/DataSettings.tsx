@@ -265,7 +265,8 @@ function BookmarkImport({ report }: { report: DraftReporter }) {
             !existingIds.has(site.id) && site.icon.source === 'auto' && !site.icon.resourceId,
         )
         .map((site) => site.id);
-      if (importedIds.length) void hydrateSiteIcons(importedIds);
+      if (importedIds.length)
+        void hydrateSiteIcons(importedIds).catch((reason) => toast.error(errorMessage(reason)));
       if (!isCurrent()) return;
       clearImport();
       toast.success(t('settings.bookmarksImported', { count: candidates.length }));

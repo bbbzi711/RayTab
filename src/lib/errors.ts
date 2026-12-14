@@ -48,9 +48,8 @@ export function errorMessage(reason: unknown): string {
   return error.detail ? `${message} (${error.detail})` : message;
 }
 
-export function storedErrorMessage(error?: StoredError | string): string {
+export function storedErrorMessage(error?: StoredError): string {
   if (!error) return '';
-  if (typeof error === 'string') return error;
   const message = i18n.t(error.code, error.values ?? {});
   return error.detail ? `${message} (${error.detail})` : message;
 }

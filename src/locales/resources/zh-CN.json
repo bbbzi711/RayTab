@@ -10,7 +10,6 @@
     "chooseAnotherGroupToReceiveTheContents": "请选择其他分组接收内容",
     "theFolderDoesNotExist": "文件夹不存在",
     "localDataChangedDuringThisOperationTryAgain": "操作期间本地数据发生变化，请重试",
-    "anExistingSiteReferencesAMissingCategoryDataWasNotMigrated": "旧网站引用的分类不存在，未迁移数据",
     "thereIsNoRemoteBackupToRestore": "远端没有可恢复的备份",
     "localDataChangedDuringSyncTryAgain": "同步期间本地数据发生变化，请重试",
     "organize": "整理",
@@ -70,7 +69,6 @@
     "anotherPageIsSyncingTryAgainShortly": "另一个页面正在同步，请稍后重试",
     "theBrowserCannotProcessThisImage": "浏览器无法处理图片",
     "noImportableHttpOrHttpsBookmarksWereFound": "没有找到可导入的 http 或 https 书签",
-    "noImportableBookmarksWereFound": "没有找到可导入的书签",
     "enterAnHttpOrHttpsUrlWithoutEmbeddedCredentials": "请输入不含账号密码的 http 或 https 网址",
     "saveASyncConnectionFirst": "请先保存同步连接",
     "dataChangedInAnotherPageTryAgain": "数据刚刚在另一个页面发生变化，请重试",
@@ -100,7 +98,6 @@
     "browserSearchEngine": "默认",
     "browserSearchReloadRequired": "请在 chrome://extensions 重新加载 RayTab 扩展，再打开新标签页。",
     "browserSearchUnavailable": "当前扩展无法调用浏览器默认搜索。",
-    "continueAdding": "继续添加",
-    "noCompatibleBackupData": "此备份中没有可恢复的分组数据。"
+    "continueAdding": "继续添加"
   }
 }

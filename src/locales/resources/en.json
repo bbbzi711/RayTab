@@ -10,7 +10,6 @@
     "chooseAnotherGroupToReceiveTheContents": "Choose another group to receive the contents",
     "theFolderDoesNotExist": "The folder does not exist",
     "localDataChangedDuringThisOperationTryAgain": "Local data changed during this operation. Try again.",
-    "anExistingSiteReferencesAMissingCategoryDataWasNotMigrated": "An existing site references a missing category. Data was not migrated.",
     "thereIsNoRemoteBackupToRestore": "There is no remote backup to restore",
     "localDataChangedDuringSyncTryAgain": "Local data changed during sync. Try again.",
     "organize": "Organize",
@@ -70,7 +69,6 @@
     "anotherPageIsSyncingTryAgainShortly": "Another page is syncing. Try again shortly.",
     "theBrowserCannotProcessThisImage": "The browser cannot process this image",
     "noImportableHttpOrHttpsBookmarksWereFound": "No importable HTTP or HTTPS bookmarks were found",
-    "noImportableBookmarksWereFound": "No importable bookmarks were found",
     "enterAnHttpOrHttpsUrlWithoutEmbeddedCredentials": "Enter an HTTP or HTTPS URL without embedded credentials",
     "saveASyncConnectionFirst": "Save a sync connection first",
     "dataChangedInAnotherPageTryAgain": "Data changed in another page. Try again.",
@@ -100,7 +98,6 @@
     "browserSearchEngine": "Default",
     "browserSearchReloadRequired": "Open chrome://extensions, reload RayTab, then open a new tab to enable default search.",
     "browserSearchUnavailable": "Browser default search is unavailable in this extension.",
-    "continueAdding": "Add another",
-    "noCompatibleBackupData": "This backup contains no compatible group data."
+    "continueAdding": "Add another"
   }
 }

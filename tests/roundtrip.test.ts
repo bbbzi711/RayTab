@@ -37,34 +37,6 @@ it('round-trips normal navigation, preferences and referenced image bytes throug
   }
 });
 
-it('upgrades v2 site colors and icon references while preserving the original URL and image', async () => {
-  const { data: collection, settings: normalSettings } = createPopulatedState();
-  const { icon, iconBackground, ...site } = collection.sites[0];
-  const { iconRadius, ...settings } = normalSettings;
-  const data = { ...collection, sites: [{ ...site, color: '#123456', iconId: 'legacy' }] };
-  const normal = { data, settings, resources: [{ id: 'legacy', type: 'image/png', data: 'AP8=' }] };
-  const file = {
-    format: 'raytab-backup',
-    version: 2,
-    createdAt: '2024-01-01T00:00:00Z',
-    spaces: { normal },
-  };
-  const restored = await restoreBackup(
-    createInitialState(),
-    await parseBackup(JSON.stringify(file)),
-    'replace',
-  );
-  expect(restored.state.data.sites).toEqual([
-    {
-      ...site,
-      icon: { source: 'resource', resourceId: 'legacy' },
-      iconBackground: { mode: 'color', color: '#123456' },
-    },
-  ]);
-  expect(restored.state.settings.iconRadius).toBe(24);
-  expect(await restored.resources.get('legacy')?.bytes()).toEqual(new Uint8Array([0, 255]));
-});
-
 it('leaves the saved collection and its images intact when a replacement is missing an icon', async () => {
   const repository = createRepository(crypto.randomUUID());
   try {
@@ -88,48 +60,68 @@ it('leaves the saved collection and its images intact when a replacement is miss
   }
 });
 
-it.each([3, 4, 5])('imports only normal records from a mixed v%i backup', async (version) => {
-  const source = createPopulatedState();
-  const document = await createBackup(source, new Map());
-  const ordinary = encodeBackup(document);
-  const group = { ...source.data.groups[0], hidden: true, manualIconFetchOnly: true };
-  const file =
-    version === 3
-      ? {
-          ...ordinary,
-          version,
-          spaces: {
-            normal: { ...document.payload, data: { ...source.data, groups: [group] } },
-            private: { protected: true, envelope: { ciphertext: 'opaque' } },
-          },
-        }
-      : {
-          ...ordinary,
-          version,
-          coverage: 'all',
-          groups: [
-            { ...ordinary.groups[0], group },
-            { protection: 'password', id: 'sealed' },
-            { protection: 'none', legacyProfile: true, group: { id: 'private' } },
-          ],
-        };
-  const restored = restoreBackup(createInitialState(), parseBackup(file), 'replace');
-  expect(restored.state.data).toEqual(source.data);
-  expect(restored.state.settings).toEqual(source.settings);
-  expect(restored.resources.size).toBe(0);
+it('rejects other versions, extra sections, unsupported groups and broken references', async () => {
+  const file = encodeBackup(await createBackup(createPopulatedState(), new Map()));
+  const entry = file.groups[0];
+  const site = entry.sites[0];
+  for (const change of [
+    { version: 2 },
+    { version: 3 },
+    { version: 5 },
+    { coverage: 'all' },
+    { groups: [{ ...entry, protection: 'password' }] },
+    { groups: [{ ...entry, unknown: true }] },
+    { preferences: undefined },
+    { groups: [{ ...entry, sites: [{ ...site, groupId: 'missing' }] }] },
+    { groups: [{ ...entry, sites: [{ ...site, iconBackground: { mode: 'transparent' } }] }] },
+    { unrecognized: {} },
+  ])
+    expect(() => parseBackup({ ...file, ...change })).toThrow(
+      'messages.theBackupFormatIsInvalidOrItsVersionIsUnsupported',
+    );
 });
 
-it('ignores a private-only backup even in replace mode and rejects malformed normal records', async () => {
-  const state = createPopulatedState();
-  const ordinary = encodeBackup(await createBackup(state, new Map()));
-  const retired = {
-    ...ordinary,
-    coverage: 'private',
-    preferences: undefined,
-    groups: [{ protection: 'password' }],
-  };
-  expect(restoreBackup(state, parseBackup(retired), 'replace').state).toEqual(state);
-  const entry = ordinary.groups[0];
-  const invalid = { ...entry, sites: [{ ...entry.sites[0], groupId: 'missing' }] };
-  expect(() => parseBackup({ ...ordinary, groups: [invalid] })).toThrow();
+it('round-trips an empty collection after removing the final group', async () => {
+  const state = createInitialState();
+  applyCommand(state, {
+    type: 'remove-group',
+    id: state.local.activeGroup,
+    siteIds: [],
+    folderIds: [],
+  });
+  const file = encodeBackup(await createBackup(state, new Map()));
+  expect(file.groups).toEqual([]);
+  expect(restoreBackup(createInitialState(), parseBackup(file), 'replace').state.data).toEqual(
+    state.data,
+  );
+});
+
+it('merges by edit and deletion time per record type without replacing device preferences or local images', async () => {
+  const current = createPopulatedState();
+  current.settings.theme = 'dark';
+  current.settings.wallpaperId = 'local';
+  current.data.sites[0].updatedAt = 30;
+  current.data.tombstones.push({
+    entity: 'site',
+    id: 'fourth',
+    deletedAt: 7,
+    changeId: 'old-deletion',
+  });
+  const source = createPopulatedState();
+  source.settings.wallpaperId = 'local';
+  source.data.sites = [{ ...source.data.sites[0], id: 'fourth', updatedAt: 10 }];
+  source.data.tombstones = [
+    { entity: 'site', id: 'first', deletedAt: 20, changeId: 'old' },
+    { entity: 'site', id: 'second', deletedAt: 1, changeId: 'tie' },
+    { entity: 'folder', id: 'first', deletedAt: 40, changeId: 'new' },
+  ];
+  const incoming = await createBackup(source, new Map([['local', new Blob(['other'])]]));
+  const merged = restoreBackup(current, incoming, 'merge');
+  expect(merged.state.data.sites.map((site) => site.id)).toEqual(['first', 'third', 'fourth']);
+  expect(merged.state.data.tombstones.map((item) => item.changeId)).toEqual(['tie', 'new']);
+  expect(merged.state.settings).toEqual(current.settings);
+  expect(merged.resources.has('local')).toBe(false);
+  const replacement = restoreBackup(current, incoming, 'replace');
+  expect(replacement.state.settings).toEqual(source.settings);
+  expect(await replacement.resources.get('local')?.text()).toBe('other');
 });

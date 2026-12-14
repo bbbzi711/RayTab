@@ -19,7 +19,12 @@ export default defineBackground(() => {
           await browser.alarms.clear(syncAlarm);
           return;
         }
-        const due = nextAutomaticSyncAt(await loadSyncStatus());
+        const status = await loadSyncStatus();
+        if (status.automaticPaused) {
+          await browser.alarms.clear(syncAlarm);
+          return;
+        }
+        const due = nextAutomaticSyncAt(status);
         const now = Date.now();
         if (due > now) {
           await browser.alarms.create(syncAlarm, { when: due });

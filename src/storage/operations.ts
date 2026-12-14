@@ -75,6 +75,13 @@ export type Command =
       beforeId?: string;
     }
   | { type: 'settings'; patch: Partial<SpaceSettings> }
+  | {
+      type: 'hydrate-icons';
+      updates: Map<
+        string,
+        { origin: string; resourceId: string; iconBackground?: Site['iconBackground'] }
+      >;
+    }
   | { type: 'import-bookmarks'; groupId: string; items: BookmarkCandidate[] };
 
 function nextOrder(items: { order: number }[]) {
@@ -428,38 +435,67 @@ export function applyCommand(state: RayState, command: Command) {
     );
     return;
   }
-  destination(space, { groupId: command.groupId, folderId: null });
-  for (const candidate of command.items) {
-    let folderId: string | null = null;
-    const folderName = candidate.folder?.trim().slice(0, 80);
-    if (folderName) {
-      let folder = space.folders.find(
-        (item) => item.groupId === command.groupId && item.name === folderName,
-      );
-      if (!folder) {
-        folder = {
-          id: crypto.randomUUID(),
-          groupId: command.groupId,
-          name: folderName,
-          order: nextOrder(containerItems(space, { groupId: command.groupId, folderId: null })),
-          createdAt: Date.now(),
-          ...changed(),
-        };
-        space.folders.push(folder);
-      }
-      folderId = folder.id;
+  if (command.type === 'hydrate-icons') {
+    for (const site of space.sites) {
+      const update = command.updates.get(site.id);
+      if (
+        !update ||
+        site.icon.source !== 'auto' ||
+        site.icon.resourceId ||
+        new URL(site.url).origin !== update.origin
+      )
+        continue;
+      site.icon = { ...site.icon, resourceId: update.resourceId };
+      if (site.iconBackground.mode === 'auto' && update.iconBackground)
+        site.iconBackground = update.iconBackground;
+      Object.assign(site, changed(site.updatedAt));
     }
-    applyCommand(state, {
-      type: 'save-site',
+    return;
+  }
+  const { groupId } = command;
+  destination(space, { groupId, folderId: null });
+  const folders = new Map<string, string>();
+  const orders = new Map<string | null, number>();
+  const track = (id: string | null, order: number) =>
+    orders.set(id, Math.max(orders.get(id) ?? 0, order + 1));
+  for (const folder of space.folders) {
+    if (folder.groupId !== groupId) continue;
+    if (!folders.has(folder.name)) folders.set(folder.name, folder.id);
+    track(null, folder.order);
+  }
+  for (const site of space.sites) if (site.groupId === groupId) track(site.folderId, site.order);
+  const append = (id: string | null) => {
+    const order = orders.get(id) ?? 0;
+    orders.set(id, order + 1);
+    return order;
+  };
+  for (const candidate of command.items) {
+    const name = candidate.folder?.trim().slice(0, 80);
+    let folderId = (name && folders.get(name)) || null;
+    if (name && !folderId) {
+      folderId = crypto.randomUUID();
+      folders.set(name, folderId);
+      space.folders.push({
+        id: folderId,
+        groupId,
+        name,
+        order: append(null),
+        createdAt: Date.now(),
+        ...changed(),
+      });
+    }
+    const url = normalizeUrl(candidate.url);
+    space.sites.push({
       id: crypto.randomUUID(),
-      groupId: command.groupId,
+      groupId,
       folderId,
-      site: {
-        title: candidate.title.slice(0, 80),
-        url: candidate.url,
-        icon: { ...defaultSiteIcon },
-        iconBackground: { ...defaultSiteIconBackground },
-      },
+      title: candidate.title.trim().slice(0, 80) || new URL(url).hostname.slice(0, 80),
+      url,
+      icon: { ...defaultSiteIcon },
+      iconBackground: { ...defaultSiteIconBackground },
+      order: append(folderId),
+      createdAt: Date.now(),
+      ...changed(),
     });
   }
 }
